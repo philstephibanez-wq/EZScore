@@ -78,6 +78,10 @@
             </form>
         </div>
         <div class="ez-topbar-right">
+            {% set _host = app.request.host|lower %}
+            {% if _host == '127.0.0.1' or _host == 'localhost' or _host ends with '.localhost' %}
+                <span class="badge bg-danger ms-2" title="Instance locale">DEV</span>
+            {% endif %}
             <a class="ez-concert-link" href="{{ path('app_events', {'_locale': app.request.locale}) }}" title="Sessions" aria-label="Sessions">Session</a>
             {{ ui.language_select() }}
             <a class="ez-contact-admin-link" href="{{ path('app_contact_admin', {'_locale': app.request.locale}) }}" title="Contacter lÃ¢â‚¬â„¢administrateur" aria-label="Contacter lÃ¢â‚¬â„¢administrateur">Ã¢Å“â€° <span>Contacter lÃ¢â‚¬â„¢admin</span></a>
