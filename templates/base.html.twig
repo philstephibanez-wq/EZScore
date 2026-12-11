@@ -45,7 +45,7 @@
             <button type="button" class="ez-language-trigger" aria-haspopup="listbox" aria-expanded="false" data-language-trigger>
                 {{ self.flag(app.request.locale) }}
                 <span>{{ app.request.locale == 'fr' ? ('locale.fr_name'|trans) : ('locale.en_name'|trans) }}</span>
-                <span class="ez-language-chevron" aria-hidden="true">Ã¢Å’â€ž</span>
+                <span class="ez-language-chevron" aria-hidden="true">›</span>
             </button>
             <div class="ez-language-menu" role="listbox" aria-label="{{ 'locale.label'|trans }}" data-language-menu hidden>
                 <button type="button" class="ez-language-option {{ app.request.locale == 'fr' ? 'active' : '' }}" role="option" aria-selected="{{ app.request.locale == 'fr' ? 'true' : 'false' }}" data-language-option="fr">{{ self.flag('fr') }}<span>{{ 'locale.fr_name'|trans }}</span></button>
@@ -67,7 +67,7 @@
                 <strong>EZScore</strong><small>v1.0a</small>
             </a>
             {% if app.environment == 'dev' %}
-                <span class="ez-dev-badge" role="status" aria-label="Environnement de dÃ©veloppement">DEV</span>
+                <span class="ez-dev-badge" role="status" aria-label="Environnement de développement">DEV</span>
             {% endif %}
         </div>
         <div class="ez-search-slot">
@@ -84,7 +84,7 @@
             {% endif %}
             <a class="ez-concert-link" href="{{ path('app_events', {'_locale': app.request.locale}) }}" title="Sessions" aria-label="Sessions">Session</a>
             {{ ui.language_select() }}
-            <a class="ez-contact-admin-link" href="{{ path('app_contact_admin', {'_locale': app.request.locale}) }}" title="Contacter lÃ¢â‚¬â„¢administrateur" aria-label="Contacter lÃ¢â‚¬â„¢administrateur">Ã¢Å“â€° <span>Contacter lÃ¢â‚¬â„¢admin</span></a>
+            <a class="ez-contact-admin-link" href="{{ path('app_contact_admin', {'_locale': app.request.locale}) }}" title="Contacter l’administrateur" aria-label="Contacter l’administrateur">° <span>Contacter l’admin</span></a>
             <a class="ez-user-badge" href="{{ path('app_profile', {'_locale': app.request.locale}) }}" title="{{ app.user.email }}">
                 {% if app.user.avatarUrl %}<img src="{{ app.user.avatarUrl }}" alt="">{% else %}<span class="ez-user-avatar">{{ app.user.displayName|slice(0, 1)|upper }}</span>{% endif %}
                 <span class="ez-user-copy"><strong>{{ app.user.displayName }}</strong><small>{{ ('role.' ~ app.user.primaryRole)|trans }}</small></span>
@@ -139,7 +139,7 @@
 
     <main class="ez-main" id="main-content">
         {% if app.request.attributes.get('_route') not in ['app_catalog', 'app_dashboard'] %}
-            <a class="ez-back-link" href="{{ path('app_catalog', {'_locale': app.request.locale}) }}">Ã¢â€ Â {{ 'nav.catalog'|trans }}</a>
+            <a class="ez-back-link" href="{{ path('app_catalog', {'_locale': app.request.locale}) }}">€À {{ 'nav.catalog'|trans }}</a>
         {% endif %}
 {% else %}
 <main class="{{ public_catalog ? 'public-shell' : 'auth-shell' }}">
@@ -150,7 +150,7 @@
                 <strong>EZScore</strong><small>v1.0a</small>
             </a>
             {% if app.environment == 'dev' %}
-                <span class="ez-dev-badge" role="status" aria-label="Environnement de dÃ©veloppement">DEV</span>
+                <span class="ez-dev-badge" role="status" aria-label="Environnement de développement">DEV</span>
             {% endif %}
         </div>
         <div class="public-topbar-actions">
@@ -182,7 +182,7 @@
 <div class="ez-modal-backdrop" data-ez-confirm-modal hidden>
 <section class="ez-modal" role="dialog" aria-modal="true" aria-labelledby="ez-confirm-title">
 <div class="ez-modal-icon" aria-hidden="true">!</div>
-<div class="ez-modal-copy"><div class="eyebrow">Confirmation</div><h2 id="ez-confirm-title">Confirmer lÃ¢â‚¬â„¢action</h2><p data-ez-confirm-message></p></div>
+<div class="ez-modal-copy"><div class="eyebrow">Confirmation</div><h2 id="ez-confirm-title">Confirmer ll’adminaction</h2><p data-ez-confirm-message></p></div>
 <div class="ez-modal-actions"><button type="button" data-ez-confirm-cancel>Annuler</button><button type="button" class="danger-soft" data-ez-confirm-ok>Confirmer</button></div>
 </section></div>
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
