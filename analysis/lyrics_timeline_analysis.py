@@ -163,6 +163,10 @@ def choose_model_path() -> str:
 
     # Accuracy first. Turbo is intentionally not preferred for LyricsLab extraction.
     candidates = [
+        r'H:\AIModels\audio\transcription\whisper\large-v3.pt',
+        r'H:\AIModels\audio\transcription\whisper\large-v3-turbo.pt',
+        r'H:\AIModels\audio\transcription\whisper\medium.pt',
+        r'H:\AIModels\audio\transcription\whisper\small.pt',
         r'H:\EZScoreModels\whisper\large-v3.pt',
         r'H:\EZScoreModels\whisper\large-v3-turbo.pt',
         r'H:\EZScoreModels\whisper\medium.pt',
@@ -173,7 +177,7 @@ def choose_model_path() -> str:
             return candidate
     raise RuntimeError(
         'No Whisper model found. Install large-v3 at '
-        r'H:\EZScoreModels\whisper\large-v3.pt or set EZSCORE_WHISPER_MODEL.'
+        r'H:\AIModels\audio\transcription\whisper\large-v3.pt or set EZSCORE_WHISPER_MODEL.'
     )
 
 def dedupe_words(words: list[dict]) -> list[dict]:
