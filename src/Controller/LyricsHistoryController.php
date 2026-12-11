@@ -15,6 +15,21 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Historique des versions du texte source des paroles d'un morceau
+ * (préfixe /song/{id}/lab/lyrics/history).
+ *
+ * API JSON réservée aux éditeurs du morceau (SongAccessPolicy) : liste des
+ * révisions (LyricsSourceRevision), sauvegarde d'une nouvelle version,
+ * restauration d'une révision et suppression (la révision courante ne
+ * peut pas être supprimée). Toutes les écritures exigent un jeton CSRF.
+ *
+ * Dépendances clés : SongAccessPolicy, LyricsSourceRevisionRepository,
+ * LyricsSourceHistoryService.
+ *
+ * Routes principales : GET '' (app_song_lyrics_history),
+ * POST /save, /{revisionId}/restore, /{revisionId}/delete.
+ */
 #[Route('/song/{id}/lab/lyrics/history', requirements: ['id' => '\d+'])]
 final class LyricsHistoryController extends AbstractController
 {
@@ -36,6 +51,17 @@ final class LyricsHistoryController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/lyrics/history/save (name: app_song_lyrics_history_save)
+     *
+     * Enregistre une nouvelle révision du texte des paroles (source_type,
+     * commentaire optionnel, jeton CSRF requis ; texte limité à 500 000
+     * caractères, commentaire à 1 000). Éditeur du morceau requis.
+     *
+     * @param Song                       $song    Morceau concerné (paramètre de route)
+     * @param Request                    $request Requête HTTP (payload JSON text/source_type/comment + jeton CSRF)
+     * @param LyricsSourceHistoryService $history Service d'historique des paroles (création de révision)
+     */
     #[Route('/save', name: 'app_song_lyrics_history_save', methods: ['POST'])]
     public function save(
         Song $song,
@@ -77,6 +103,18 @@ final class LyricsHistoryController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/lyrics/history/{revisionId}/restore (name: app_song_lyrics_history_restore)
+     *
+     * Restaure une révision antérieure du texte des paroles (jeton CSRF
+     * requis) ; 404 si la révision n'appartient pas au morceau.
+     *
+     * @param Song                            $song      Morceau concerné (paramètre de route)
+     * @param int                             $revisionId Identifiant de la révision (paramètre de route)
+     * @param Request                         $request   Requête HTTP (payload JSON + jeton CSRF)
+     * @param LyricsSourceRevisionRepository  $revisions Repository des révisions
+     * @param LyricsSourceHistoryService      $history   Service d'historique (restauration)
+     */
     #[Route('/{revisionId}/restore', name: 'app_song_lyrics_history_restore', requirements: ['revisionId' => '\d+'], methods: ['POST'])]
     public function restore(
         Song $song,
@@ -109,6 +147,19 @@ final class LyricsHistoryController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/lyrics/history/{revisionId}/delete (name: app_song_lyrics_history_delete)
+     *
+     * Supprime une révision du texte des paroles (jeton CSRF requis) ;
+     * 404 si la révision n'appartient pas au morceau, 409 si c'est la
+     * révision courante.
+     *
+     * @param Song                            $song      Morceau concerné (paramètre de route)
+     * @param int                             $revisionId Identifiant de la révision (paramètre de route)
+     * @param Request                         $request   Requête HTTP (payload JSON + jeton CSRF)
+     * @param LyricsSourceRevisionRepository  $revisions Repository des révisions
+     * @param LyricsSourceHistoryService      $history   Service d'historique (suppression)
+     */
     #[Route('/{revisionId}/delete', name: 'app_song_lyrics_history_delete', requirements: ['revisionId' => '\d+'], methods: ['POST'])]
     public function delete(
         Song $song,

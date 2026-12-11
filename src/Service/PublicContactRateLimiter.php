@@ -5,10 +5,18 @@ namespace App\Service;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Limiteur de débit du formulaire de contact public, par IP, par e-mail et en
+ * global, avec fenêtres glissantes persistées dans
+ * var/security/public-contact-rate.json (accès verrouillé par flock).
+ */
 final class PublicContactRateLimiter
 {
     private string $stateFile;
 
+    /**
+     * @param string $projectDir Répertoire racine du projet.
+     */
     public function __construct(
         #[Autowire('%kernel.project_dir%')] string $projectDir,
     ) {
@@ -19,6 +27,16 @@ final class PublicContactRateLimiter
         $this->stateFile = $directory.'/public-contact-rate.json';
     }
 
+    /**
+     * Consomme un crédit d'envoi pour un couple IP/e-mail si les quotas sont
+     * respectés (3/15 min et 10/24 h par IP, 3/15 min et 5/24 h par e-mail,
+     * 20/h et 50/24 h en global).
+     *
+     * @param string $ip Adresse IP du client.
+     * @param string $email E-mail saisi dans le formulaire.
+     * @return bool true si l'envoi est autorisé, false sinon (quota atteint ou
+     *              verrou indisponible).
+     */
     public function consume(string $ip, string $email): bool
     {
         $now = time();

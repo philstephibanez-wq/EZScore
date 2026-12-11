@@ -6,6 +6,11 @@ namespace App\Service;
 
 use App\Domain\Analysis\AnalysisJob;
 
+/**
+ * Contrat d'enveloppe stable (schema ezscore.analysis.v1) entre EZScore et le
+ * worker d'analyse : construit le payload d'entrée du worker et valide /
+ * normalise l'enveloppe de résultat renvoyée.
+ */
 final class AnalysisPayloadContract
 {
     public const SCHEMA_VERSION = 'ezscore.analysis.v1';

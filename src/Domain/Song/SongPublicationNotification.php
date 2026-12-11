@@ -12,6 +12,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\UniqueConstraint(name: 'uniq_song_publication_notification', columns: ['song_id', 'user_id'])]
 #[ORM\Index(name: 'IDX_SONG_PUBLICATION_NOTIFICATION_SONG', columns: ['song_id'])]
 #[ORM\Index(name: 'IDX_SONG_PUBLICATION_NOTIFICATION_USER', columns: ['user_id'])]
+/**
+ * Suivi de l'envoi du mail de publication d'un morceau à un utilisateur donné.
+ *
+ * Table associée : song_publication_notifications, contrainte d'unicité (song_id, user_id).
+ * Relations : ManyToOne vers Song et User (CASCADE).
+ */
 final class SongPublicationNotification
 {
     #[ORM\Id]
@@ -53,8 +59,10 @@ final class SongPublicationNotification
     public function getSentAt(): ?\DateTimeImmutable { return $this->sentAt; }
     public function getFailedAt(): ?\DateTimeImmutable { return $this->failedAt; }
     public function getLastError(): ?string { return $this->lastError; }
+    /** Vrai si la notification a déjà été envoyée à cet utilisateur. */
     public function wasSent(): bool { return $this->sentAt !== null; }
 
+    /** Marque la notification comme envoyée et efface toute erreur précédente. */
     public function markSent(): self
     {
         $this->sentAt = new \DateTimeImmutable();
@@ -63,6 +71,7 @@ final class SongPublicationNotification
         return $this;
     }
 
+    /** Marque l'envoi comme échoué (erreur conservée, tronquée à 500 caractères). */
     public function markFailed(string $message): self
     {
         $this->failedAt = new \DateTimeImmutable();

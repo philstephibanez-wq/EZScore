@@ -20,8 +20,25 @@ use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPassport;
 
+/**
+ * Authenticator OAuth2 Google.
+ *
+ * Rôle dans la chaîne de sécurité : gère le flux de connexion « Se connecter
+ * avec Google » (route connect_google_check) — échange du code OAuth contre
+ * un access token, récupération du profil Google, rattachement au compte
+ * local (par googleSub puis par e-mail), liaison du googleSub et de
+ * l'avatar manquants, puis émission du passeport d'authentification.
+ */
 final class GoogleAuthenticator extends OAuth2Authenticator
 {
+    /**
+     * Constructeur de l'authenticator Google.
+     *
+     * @param ClientRegistry         $clients Registre des clients OAuth2 (client « google_main »)
+     * @param UserRepository         $users   Dépôt des utilisateurs pour le rattachement du compte
+     * @param EntityManagerInterface $em      Entity manager pour la persistance du googleSub / avatar
+     * @param UrlGeneratorInterface  $urls    Générateur d'URL pour les redirections
+     */
     public function __construct(
         private readonly ClientRegistry $clients,
         private readonly UserRepository $users,
@@ -30,11 +47,25 @@ final class GoogleAuthenticator extends OAuth2Authenticator
     ) {
     }
 
+    /**
+     * Indique si cet authenticator s'applique à la requête : uniquement sur
+     * la route de callback OAuth « connect_google_check ».
+     */
     public function supports(Request $request): ?bool
     {
         return $request->attributes->get('_route') === 'connect_google_check';
     }
 
+    /**
+     * Construit le passeport d'authentification à partir du profil Google.
+     *
+     * Refuse la connexion si aucun compte local n'est associé au profil
+     * Google, si le compte est inactif ou si l'e-mail n'est pas vérifié ;
+     * renseigne au passage le googleSub et l'avatar manquants avant de
+     * persister les modifications.
+     *
+     * @throws CustomUserMessageAuthenticationException si le compte Google n'est pas enregistré ou est bloqué
+     */
     public function authenticate(Request $request): Passport
     {
         $client = $this->clients->getClient('google_main');
@@ -73,6 +104,9 @@ final class GoogleAuthenticator extends OAuth2Authenticator
         );
     }
 
+    /**
+     * Redirige l'utilisateur nouvellement authentifié vers le tableau de bord.
+     */
     public function onAuthenticationSuccess(
         Request $request,
         TokenInterface $token,
@@ -81,6 +115,10 @@ final class GoogleAuthenticator extends OAuth2Authenticator
         return new RedirectResponse($this->urls->generate('app_dashboard'));
     }
 
+    /**
+     * Enregistre la clé du message d'erreur en flash et redirige vers la
+     * page de connexion.
+     */
     public function onAuthenticationFailure(
         Request $request,
         AuthenticationException $exception,

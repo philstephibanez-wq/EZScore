@@ -11,8 +11,30 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Profil de l'utilisateur connecté.
+ *
+ * Page des préférences du compte : locale d'affichage et notification des
+ * nouveaux morceaux (jeton CSRF requis en POST). La locale est aussi
+ * écrite en session.
+ *
+ * Dépendances clés : EntityManagerInterface (persistance des préférences).
+ *
+ * Route principale : GET|POST /profile (app_profile).
+ */
 final class ProfileController extends AbstractController
 {
+    /**
+     * GET|POST /profile (name: app_profile)
+     *
+     * GET : affiche le formulaire des préférences (locales supportées).
+     * POST : enregistre la locale (parmi User::SUPPORTED_LOCALES) et la
+     * préférence de notification des nouveaux morceaux, met à jour la
+     * session, puis redirige vers le profil.
+     *
+     * @param Request                $request Requête HTTP (formulaire + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/profile', name: 'app_profile', methods: ['GET', 'POST'])]
     public function index(Request $request, EntityManagerInterface $em): Response
     {

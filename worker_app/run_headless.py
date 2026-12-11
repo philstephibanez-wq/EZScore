@@ -19,16 +19,19 @@ ROOT = Path(__file__).resolve().parent.parent
 def _stub_tk() -> None:
     """Stub minimal de tkinter/ttk/messagebox : widgets no-op, mainloop bloquant."""
     class _Var:
+        """Variable tkinter factice : valeur conservée en mémoire (get/set)."""
         def __init__(self, value=None): self._v = value
         def get(self): return self._v
         def set(self, v): self._v = v
 
     class _Widget:
+        """Widget tkinter factice : toute méthode est un no-op."""
         def __init__(self, *a, **k): pass
         def __getattr__(self, name):
             return lambda *a, **k: None
 
     class _Tk(_Widget):
+        """Racine factice : ``mainloop`` bloque indéfiniment sans rien afficher."""
         def mainloop(self):
             while True:
                 time.sleep(3600)
@@ -95,6 +98,15 @@ def _capability_heartbeat(stop: threading.Event) -> None:
 
 
 def main() -> int:
+    """Point d'entrée headless : stub tkinter, moteur worker, heartbeat capacité.
+
+    Charge ``ezscore_analysis_worker.pyw`` avec tkinter stubbé, instancie
+    ``WorkerEngine`` avec une application factice, le démarre, puis tient
+    à jour le fichier de capacité d'analyse. Boucle infinie.
+
+    Returns:
+        Code de sortie théorique (jamais atteint : boucle infinie).
+    """
     _stub_tk()
     os_env = __import__("os").environ
     os_env.setdefault("EZSCORE_STEM_PYTHON", str(ROOT / ".venv-py313" / "Scripts" / "python.exe"))

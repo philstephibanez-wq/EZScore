@@ -8,6 +8,9 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
 /** @extends ServiceEntityRepository<SongTimelineEvent> */
+/**
+ * Repository Doctrine des SongTimelineEvent (table song_timeline_events).
+ */
 final class SongTimelineEventRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
@@ -29,11 +32,13 @@ final class SongTimelineEventRepository extends ServiceEntityRepository
             ->getResult();
     }
 
+    /** Supprime tous les événements de la timeline d'un morceau. */
     public function deleteAllForSong(Song $song): void
     {
         $this->createQueryBuilder('e')->delete()->andWhere('e.song = :song')->setParameter('song', $song)->getQuery()->execute();
     }
 
+    /** Supprime uniquement les événements d'analyse musicale (beat et chord) d'un morceau, en conservant les paroles. */
     public function deleteMusicalAnalysisForSong(Song $song): void
     {
         $this->createQueryBuilder('e')

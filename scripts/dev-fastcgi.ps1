@@ -1,3 +1,43 @@
+<#
+.SYNOPSIS
+    Gère le backend FastCGI de développement EZScore (php-cgi sur 127.0.0.1:8602).
+
+.DESCRIPTION
+    Pilote le processus php-cgi.exe de l'instance DEV : démarre un listener FastCGI sur
+    127.0.0.1:8602, vérifie qu'il appartient bien à ce script (identité : PID + exécutable +
+    ligne de commande), et fournit les actions de diagnostic, statut, arrêt et récupération.
+    Un verrou fichier (var\runtime\dev-fastcgi\backend.lock) sérialise les exécutions et un
+    fichier de métadonnées (backend.json) mémorise le PID propriétaire. Prérequis : PHP 8.5
+    sous H:\PHP\php-8.5-x64\php-cgi.exe, public\index.php et vendor\autoload_runtime.php présents.
+
+.PARAMETER Action
+    Action à exécuter : start, stop, status, recover ou diagnose (obligatoire).
+
+.PARAMETER ExpectedPid
+    PID attendu pour l'action recover : obligatoire avec -ConfirmRecovery pour recréer les
+    métadonnées d'un listener déjà présent mais non reconnu. Défaut 0.
+
+.PARAMETER ConfirmRecovery
+    Confirmation explicite requise pour l'action recover (à combiner avec -ExpectedPid).
+
+.EXAMPLE
+    scripts\dev-fastcgi.ps1 start
+    Démarre le listener FastCGI dev et écrit backend.json.
+
+.EXAMPLE
+    scripts\dev-fastcgi.ps1 status
+    Affiche DEV_FASTCGI_OWNED, UNOWNED, STALE ou STOPPED.
+
+.EXAMPLE
+    scripts\dev-fastcgi.ps1 recover -ExpectedPid 1234 -ConfirmRecovery
+    Réattache les métadonnées à un listener existant dont le PID est confirmé.
+
+.NOTES
+    Effets de bord : crée var\runtime\dev-fastcgi, démarre/arrête php-cgi.exe, écrit/supprime
+    backend.json. Refuse de démarrer si un listener non reconnu occupe le port 8602 et refuse
+    d'arrêter un processus dont l'identité ne correspond pas (protection anti-PID réutilisé).
+#>
+
 param([Parameter(Mandatory=$true)][ValidateSet('start','stop','status','recover','diagnose')][string]$Action,[int]$ExpectedPid=0,[switch]$ConfirmRecovery)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot

@@ -6,9 +6,28 @@ use App\Domain\Song\Song;
 use App\Domain\Song\SongStatus;
 use App\Domain\Song\SongTimelineEvent;
 use App\Domain\Song\SongTimelineEventRepository;
+/**
+ * Calcule l'état d'avancement du workflow d'un morceau (import → stems →
+ * accords → paroles → publication) à partir de l'audio importé, des stems et
+ * de la timeline, ainsi que l'étape suivante proposée.
+ *
+ * Dépendances clés : SongStemStorage, SongTimelineEventRepository.
+ */
 final class SongWorkflowState
 {
+    /**
+     * @param SongStemStorage $stems Stockage des stems.
+     * @param SongTimelineEventRepository $timeline Dépôt des événements de timeline.
+     */
     public function __construct(private readonly SongStemStorage $stems, private readonly SongTimelineEventRepository $timeline) {}
+    /**
+     * Retourne l'état du workflow du morceau et l'étape suivante.
+     *
+     * @param Song $song Morceau concerné.
+     * @return array Indicateurs (imported, stems_ready, chords_ready,
+     *               lyrics_ready, published), capacités (can_stems, can_chords,
+     *               can_lyrics, can_publish) et prochaine étape (next).
+     */
     public function forSong(Song $song): array
     {
         $imported=(bool)($song->getAudioStoragePath() && $song->getAudioSha256());

@@ -9,8 +9,19 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: SongTimelineEventRepository::class)]
 #[ORM\Table(name: 'song_timeline_events')]
 #[ORM\Index(name: 'IDX_TIMELINE_SONG_TYPE_START', columns: ['song_id', 'event_type', 'start_ms'])]
+/**
+ * Événement temporel d'un morceau sur sa timeline : beat, chord ou lyric.
+ *
+ * Table associée : song_timeline_events (index song_id + event_type + start_ms).
+ * Relation : ManyToOne vers Song (CASCADE).
+ * Chaque événement porte une valeur d'origine (originalValue) et éventuellement une valeur de remplacement (overrideValue).
+ */
 class SongTimelineEvent
 {
+/**
+ * Types d'événements de la timeline :
+ * TYPE_BEAT (battement), TYPE_CHORD (accord), TYPE_LYRIC (parole).
+ */
     public const TYPE_BEAT = 'beat';
     public const TYPE_CHORD = 'chord';
     public const TYPE_LYRIC = 'lyric';
@@ -25,6 +36,7 @@ class SongTimelineEvent
     private Song $song;
 
     #[ORM\Column(name: 'event_type', length: 24)]
+/** Type de l'événement (beat, chord, lyric...). */
     private string $eventType;
 
     #[ORM\Column(name: 'start_ms')]
@@ -85,11 +97,16 @@ class SongTimelineEvent
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
     public function getUpdatedAt(): \DateTimeImmutable { return $this->updatedAt; }
 
+    /** Valeur effective de l'événement : overrideValue si définie, sinon originalValue. */
     public function getEffectiveValue(): ?string
     {
         return $this->overrideValue ?? $this->originalValue;
     }
 
+    /**
+     * Définit la fin de l'événement en millisecondes.
+     * @throws \InvalidArgumentException si endMs est inférieure à startMs.
+     */
     public function setEndMs(?int $endMs): self
     {
         if ($endMs !== null && $endMs < $this->startMs) {
@@ -99,6 +116,7 @@ class SongTimelineEvent
         return $this->touch();
     }
 
+    /** Positionne l'événement dans la structure musicale (mesure, temps, subdivision). */
     public function setPosition(?int $measureIndex, ?int $beatIndex, ?int $subdivisionIndex = null): self
     {
         $this->measureIndex = $measureIndex;
@@ -119,6 +137,7 @@ class SongTimelineEvent
         return $this->touch();
     }
 
+    /** Supprime la valeur de remplacement pour revenir à la valeur d'origine. */
     public function resetOverride(): self
     {
         $this->overrideValue = null;

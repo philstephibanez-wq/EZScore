@@ -14,8 +14,23 @@ use Symfony\Component\Mime\Address;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Envoi de l'e-mail d'activation de compte lors de l'inscription : URL
+ * d'activation générée, templates localisés. Refuse tout transport
+ * null:// (MAILER_DSN doit être un vrai transport).
+ *
+ * Dépendances clés : MailerInterface, UrlGeneratorInterface,
+ * TranslatorInterface, MAILER_DSN, MAILER_FROM.
+ */
 final class RegistrationMailer
 {
+    /**
+     * @param MailerInterface $mailer Transport de messagerie.
+     * @param UrlGeneratorInterface $urls Générateur d'URL.
+     * @param TranslatorInterface $translator Traducteur.
+     * @param string $mailerDsn DSN du transport (MAILER_DSN).
+     * @param string $fromAddress Adresse expéditeur (MAILER_FROM).
+     */
     public function __construct(
         private readonly MailerInterface $mailer,
         private readonly UrlGeneratorInterface $urls,
@@ -27,6 +42,15 @@ final class RegistrationMailer
     ) {
     }
 
+    /**
+     * Envoie l'e-mail d'activation contenant le jeton brut.
+     *
+     * @param User $user Utilisateur à activer.
+     * @param string $rawToken Jeton d'activation brut (non hashé).
+     * @return void
+     * @throws ActivationMailException Si la configuration mailer est invalide ou
+     *                                 si l'envoi échoue.
+     */
     public function sendActivation(User $user, string $rawToken): void
     {
         $this->assertRealMailerConfiguration();

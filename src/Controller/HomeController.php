@@ -8,6 +8,14 @@ use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Page d'accueil publique de l'application.
+ *
+ * Redirige la racine localisée (/fr, /en) et l'ancienne URL du tableau
+ * de bord (/dashboard) vers le catalogue, désormais page d'accueil.
+ *
+ * Routes principales : GET '' (app_localized_home), GET /dashboard (app_dashboard).
+ */
 final class HomeController extends AbstractController
 {
     /**

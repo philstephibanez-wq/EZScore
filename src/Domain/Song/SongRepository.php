@@ -9,6 +9,9 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 
+/**
+ * Repository Doctrine des Song (table songs) : catalogue, recherche, filtres et doublons.
+ */
 final class SongRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
@@ -57,7 +60,12 @@ final class SongRepository extends ServiceEntityRepository
         return $qb->getQuery()->getResult();
     }
 
+    /** Retourne le morceau ayant cette empreinte audio SHA-256, ou null (détection de doublon à l'import). */
     public function findByAudioSha256(string $sha256): ?Song { return $this->findOneBy(['audioSha256'=>$sha256]); }
+    /**
+     * Retourne les morceaux dont le titre et l'artiste correspondent exactement (insensible à la casse).
+     * @return list<Song>
+     */
     public function findLikelyDuplicate(string $title,string $artist): array { return $this->createQueryBuilder('s')->andWhere('LOWER(TRIM(s.title)) = :title')->andWhere('LOWER(TRIM(s.artist)) = :artist')->setParameter('title',mb_strtolower(trim($title)))->setParameter('artist',mb_strtolower(trim($artist)))->orderBy('s.id','ASC')->getQuery()->getResult(); }
 
     private function baseCatalogQuery(): QueryBuilder

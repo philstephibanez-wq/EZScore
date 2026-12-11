@@ -12,6 +12,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'IDX_EVENT_PARTICIPANT_EVENT', columns: ['event_id'])]
 #[ORM\Index(name: 'IDX_EVENT_PARTICIPANT_USER', columns: ['user_id'])]
 #[ORM\Index(name: 'IDX_EVENT_PARTICIPANT_STATUS', columns: ['status'])]
+/**
+ * Participation d'un utilisateur à un événement (RSVP).
+ *
+ * Table associée : event_participants, avec contrainte d'unicité (event_id, user_id).
+ * Relations : ManyToOne vers Event et User (CASCADE).
+ */
 final class EventParticipant
 {
     #[ORM\Id]
@@ -28,6 +34,7 @@ final class EventParticipant
     private User $user;
 
     #[ORM\Column(length: 16, enumType: EventParticipantStatus::class)]
+/** Statut de réponse : invited, accepted, declined, maybe. */
     private EventParticipantStatus $status = EventParticipantStatus::Invited;
 
     #[ORM\Column]
@@ -55,6 +62,10 @@ final class EventParticipant
     public function getRespondedAt(): ?\DateTimeImmutable { return $this->respondedAt; }
     public function getEmailNotifiedAt(): ?\DateTimeImmutable { return $this->emailNotifiedAt; }
 
+    /**
+     * Enregistre la réponse du participant et horodate respondedAt.
+     * @throws \InvalidArgumentException si le statut n'est pas accepted, declined ou maybe.
+     */
     public function respond(EventParticipantStatus $status): self
     {
         if (!in_array($status, [EventParticipantStatus::Accepted, EventParticipantStatus::Declined, EventParticipantStatus::Maybe], true)) {
@@ -65,6 +76,7 @@ final class EventParticipant
         return $this;
     }
 
+    /** Horodate la dernière notification e-mail envoyée au participant. */
     public function markEmailNotified(): self
     {
         $this->emailNotifiedAt = new \DateTimeImmutable();

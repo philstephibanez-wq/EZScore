@@ -19,9 +19,37 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Gestion des groupes d'utilisateurs (préfixe /groups).
+ *
+ * Liste paginée/filtrable des groupes accessibles (membres pour les
+ * non-admins), création d'un groupe (le créateur en devient propriétaire),
+ * renommage, suppression, gestion des membres (ajout par e-mail, ajout/
+ * retrait en masse, changement de rôle, suppression, protection du
+ * dernier propriétaire) et liaison des playlists au groupe.
+ * Les droits fins sont délégués aux ACL (AclPrivilege).
+ *
+ * Dépendances clés : EntityManagerInterface, UserRepository, ListPagination,
+ * TranslatorInterface.
+ *
+ * Routes principales : GET|POST /groups (app_groups),
+ * POST /groups/{id}/update|delete, /groups/{id}/members, etc.
+ */
 #[Route('/groups')]
 final class GroupController extends AbstractController
 {
+    /**
+     * GET|POST /groups (name: app_groups)
+     *
+     * GET : liste paginée des groupes visibles avec filtres (texte, lettre,
+     * membre, playlist) et, par groupe, un aperçu des membres et playlists.
+     * POST : crée un groupe (nom + description, jeton CSRF) dont
+     * l'utilisateur courant devient propriétaire (droit GROUP_CREATE requis).
+     *
+     * @param Request                $request    Requête HTTP (filtres en GET, formulaire de création en POST)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (repositories UserGroup, GroupMember, PlaylistGroup)
+     * @param ListPagination         $pagination Service de pagination et filtres
+     */
     #[Route('', name: 'app_groups', methods: ['GET', 'POST'])]
     public function index(
         Request $request,
@@ -175,6 +203,17 @@ final class GroupController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /groups/{id}/update (name: app_group_update)
+     *
+     * Renomme un groupe et met à jour sa description (droit GROUP_EDIT,
+     * jeton CSRF requis).
+     *
+     * @param UserGroup              $group      Groupe à modifier (paramètre de route converti par Doctrine)
+     * @param Request                $request    Requête HTTP (formulaire + jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{id}/update', name: 'app_group_update', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function update(UserGroup $group, Request $request, EntityManagerInterface $em, TranslatorInterface $translator): Response
     {
@@ -197,6 +236,17 @@ final class GroupController extends AbstractController
         return $this->redirectToRoute('app_groups', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /groups/{id}/delete (name: app_group_delete)
+     *
+     * Supprime un groupe (droit GROUP_DELETE, jeton CSRF requis) ; les liens
+     * et membres associés sont détachés.
+     *
+     * @param UserGroup              $group      Groupe à supprimer (paramètre de route)
+     * @param Request                $request    Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (remove + flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{id}/delete', name: 'app_group_delete', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function delete(UserGroup $group, Request $request, EntityManagerInterface $em, TranslatorInterface $translator): Response
     {
@@ -213,6 +263,20 @@ final class GroupController extends AbstractController
         return $this->redirectToRoute('app_groups', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /groups/{id}/members (name: app_group_member_add)
+     *
+     * Ajoute un membre au groupe à partir de son e-mail (ou met à jour son
+     * rôle) ; le nouveau rôle 'owner' exige le droit GROUP_DELEGATE et il
+     * faut toujours au moins un propriétaire (droit GROUP_MANAGE_MEMBERS,
+     * jeton CSRF requis).
+     *
+     * @param UserGroup              $group      Groupe concerné (paramètre de route)
+     * @param Request                $request    Requête HTTP (champs email, role + jeton CSRF)
+     * @param UserRepository         $users      Repository des utilisateurs (recherche par e-mail)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (persist + flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{id}/members', name: 'app_group_member_add', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function addMember(
         UserGroup $group,
@@ -240,6 +304,17 @@ final class GroupController extends AbstractController
         return $this->redirectToRoute('app_groups', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /groups/{id}/members/bulk-add (name: app_group_members_bulk_add)
+     *
+     * Ajoute en masse des utilisateurs actifs au groupe comme 'member'
+     * (appel AJAX, jeton CSRF ; les membres existants sont ignorés).
+     * Droit GROUP_MANAGE_MEMBERS requis.
+     *
+     * @param UserGroup              $group   Groupe concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (persist + flush)
+     */
     #[Route('/{id}/members/bulk-add', name: 'app_group_members_bulk_add', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkAddMembers(UserGroup $group, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -263,6 +338,17 @@ final class GroupController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $added]);
     }
 
+    /**
+     * POST /groups/{id}/members/bulk-remove (name: app_group_members_bulk_remove)
+     *
+     * Retire en masse des membres du groupe (appel AJAX, jeton CSRF) ;
+     * la suppression d'un propriétaire exige le droit GROUP_DELEGATE et
+     * il doit en rester au moins un (422 sinon). Droit GROUP_MANAGE_MEMBERS requis.
+     *
+     * @param UserGroup              $group   Groupe concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (remove + flush)
+     */
     #[Route('/{id}/members/bulk-remove', name: 'app_group_members_bulk_remove', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkRemoveMembers(UserGroup $group, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -296,6 +382,20 @@ final class GroupController extends AbstractController
         return $this->json(['ok' => true, 'changed' => count($memberships)]);
     }
 
+    /**
+     * POST /groups/{groupId}/members/{memberId}/role (name: app_group_member_role)
+     *
+     * Change le rôle d'un membre (owner/manager/member, jeton CSRF requis) ;
+     * toute transition impliquant un propriétaire exige le droit
+     * GROUP_DELEGATE et il faut conserver au moins un propriétaire.
+     * Droit GROUP_MANAGE_MEMBERS requis.
+     *
+     * @param int                    $groupId    Identifiant du groupe (paramètre de route)
+     * @param int                    $memberId   Identifiant du membership (paramètre de route)
+     * @param Request                $request    Requête HTTP (champ role + jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{groupId}/members/{memberId}/role', name: 'app_group_member_role', requirements: ['groupId' => '\\d+', 'memberId' => '\\d+'], methods: ['POST'])]
     public function updateMemberRole(
         int $groupId,
@@ -337,6 +437,17 @@ final class GroupController extends AbstractController
         return $this->redirectToRoute('app_groups', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /groups/{id}/playlists/bulk-add (name: app_group_playlists_bulk_add)
+     *
+     * Lie en masse des playlists au groupe (appel AJAX, jeton CSRF) parmi
+     * celles dont l'utilisateur a le droit PLAYLIST_EDIT ; les liens
+     * existants sont ignorés. Droit GROUP_MANAGE_PLAYLISTS requis.
+     *
+     * @param UserGroup              $group   Groupe concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (persist + flush)
+     */
     #[Route('/{id}/playlists/bulk-add', name: 'app_group_playlists_bulk_add', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkAddPlaylists(UserGroup $group, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -362,6 +473,16 @@ final class GroupController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $added]);
     }
 
+    /**
+     * POST /groups/{id}/playlists/bulk-remove (name: app_group_playlists_bulk_remove)
+     *
+     * Retire en masse des playlists du groupe (appel AJAX, jeton CSRF).
+     * Droit GROUP_MANAGE_PLAYLISTS requis.
+     *
+     * @param UserGroup              $group   Groupe concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (remove + flush)
+     */
     #[Route('/{id}/playlists/bulk-remove', name: 'app_group_playlists_bulk_remove', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkRemovePlaylists(UserGroup $group, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -384,6 +505,19 @@ final class GroupController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $removed]);
     }
 
+    /**
+     * POST /groups/{groupId}/members/{memberId}/delete (name: app_group_member_delete)
+     *
+     * Supprime un membre du groupe (jeton CSRF requis) ; la suppression
+     * d'un propriétaire exige le droit GROUP_DELEGATE et il doit en rester
+     * au moins un. Droit GROUP_MANAGE_MEMBERS requis.
+     *
+     * @param int                    $groupId    Identifiant du groupe (paramètre de route)
+     * @param int                    $memberId   Identifiant du membership (paramètre de route)
+     * @param Request                $request    Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (remove + flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{groupId}/members/{memberId}/delete', name: 'app_group_member_delete', requirements: ['groupId' => '\\d+', 'memberId' => '\\d+'], methods: ['POST'])]
     public function deleteMember(
         int $groupId,

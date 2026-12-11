@@ -19,10 +19,41 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Édition des métadonnées d'un morceau et remplacement de son audio.
+ *
+ * Formulaire d'édition (titre, artiste, auteur, compositeur, signature,
+ * capo, strummings, commentaire, statut, pochette) réservé aux éditeurs du
+ * morceau (SongAccessPolicy) et remplacement du fichier audio (avec
+ * archivage de la version précédente et invalidation des analyses).
+ *
+ * Dépendances clés : SongAccessPolicy, SongImportStorage,
+ * UserRepository, SongRatingRepository, EntityManagerInterface,
+ * LoggerInterface.
+ *
+ * Routes principales : GET|POST /song/{id}/edit (app_song_edit),
+ * POST /song/{id}/audio (app_song_audio_replace).
+ */
 final class SongEditController extends AbstractController
 {
     public function __construct(private readonly SongAccessPolicy $songAccess) {}
 
+    /**
+     * GET|POST /song/{id}/edit (name: app_song_edit)
+     *
+     * GET : affiche le formulaire d'édition du morceau (statuts autorisés
+     * selon l'état courant, éditeurs actifs pour les admins).
+     * POST : enregistre les métadonnées (titre/artist requis, jeton CSRF),
+     * applique le statut demandé (sauf retour à 'analyzed') et enregistre
+     * une éventuelle pochette, puis redirige vers l'espace de travail.
+     *
+     * @param Song                   $song     Morceau à éditer (paramètre de route converti par Doctrine)
+     * @param Request                $request  Requête HTTP (formulaire + jeton CSRF + fichier cover)
+     * @param UserRepository         $users    Repository des utilisateurs (éditeurs actifs, admin)
+     * @param SongRatingRepository   $ratings  Repository des notations (résumé)
+     * @param SongImportStorage      $storage  Stockage des imports (pochette)
+     * @param EntityManagerInterface $em       Entity manager Doctrine (flush)
+     */
     #[Route('/song/{id}/edit', name: 'app_song_edit', requirements: ['id' => '\d+'], methods: ['GET', 'POST'])]
     public function edit(
         Song $song,
@@ -118,6 +149,20 @@ final class SongEditController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/audio (name: app_song_audio_replace)
+     *
+     * Remplace le fichier audio du morceau (jeton CSRF requis) : archive
+     * la version précédente, stocke le nouveau fichier, réinitialise le
+     * morceau à l'état 'imported' (les analyses sont invalidées) et journalise
+     * l'opération.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (fichier audio + jeton CSRF)
+     * @param SongImportStorage      $storage Stockage des imports (archivage + nouveau fichier)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     * @param LoggerInterface        $logger  Logger (traçage de l'opération)
+     */
     #[Route('/song/{id}/audio', name: 'app_song_audio_replace', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function replaceAudio(
         Song $song,

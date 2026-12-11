@@ -18,8 +18,25 @@ use Symfony\Component\Mime\Address;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Envoi des e-mails de notification de publication d'un morceau aux
+ * utilisateurs actifs, vérifiés et ayant activé la notification, avec
+ * déduplication par destinataire (SongPublicationNotification) et
+ * statistiques par job.
+ *
+ * Dépendances clés : MailerInterface, UrlGeneratorInterface,
+ * TranslatorInterface, UserRepository, EntityManagerInterface, MAILER_FROM.
+ */
 final class SongPublicationMailer
 {
+    /**
+     * @param MailerInterface $mailer Transport de messagerie.
+     * @param UrlGeneratorInterface $urls Générateur d'URL.
+     * @param TranslatorInterface $translator Traducteur.
+     * @param UserRepository $users Dépôt des utilisateurs.
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     * @param string $fromAddress Adresse expéditeur (MAILER_FROM).
+     */
     public function __construct(
         private readonly MailerInterface $mailer,
         private readonly UrlGeneratorInterface $urls,
@@ -33,6 +50,14 @@ final class SongPublicationMailer
     /**
      * Process one claimed publication job.
      *
+      * Traite un job de publication réclamé : envoie un e-mail par destinataire
+      * éligible non encore notifié.
+      *
+      * @param SongPublicationMailJob $job Job réclamé par le worker.
+      * @throws \RuntimeException Si l'expéditeur est invalide ou si au moins un
+      *                            envoi échoue (le job est alors relâché pour
+      *                            retenter les destinataires non envoyés).
+      *
      * @return array{eligible:int,sent:int,failed:int,skipped:int}
      */
     public function process(SongPublicationMailJob $job): array

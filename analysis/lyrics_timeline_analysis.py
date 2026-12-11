@@ -1,4 +1,28 @@
 #!/usr/bin/env python3
+"""LyricsLab — transcription Whisper et alignement temporel des paroles (r38.17c).
+
+Rôle : produire la timeline des paroles, mot à mot et syllabe à syllabe,
+soit par extraction libre (mode ``extract``) soit par ancrage d'un texte
+fourni sur la timeline acoustique (mode ``align``).
+
+Pipeline (mode align) :
+    1. load        : chargement du modèle Whisper (large-v3 préféré) sur CUDA ;
+    2. transcribe  : transcription multilingue par chunks de 26 s (chevauchement 2 s),
+                     timestamps de mots, détection de langue par chunk ;
+    3. onset       : détection RMS du premier onset vocal (borne inférieure acoustique) ;
+    4. align       : alignement séquentiel monotonic (programmation dynamique) du texte
+                     fourni sur les mots reconnus, ré-échantillonnage syllabique des
+                     mots non ancrés, réparation du préfixe initial (R38.17C) ;
+    5. syllables   : découpage syllabique orthographique français + noyaux affinés
+                     par pic RMS local sur le stem lead_vocals ;
+    6. persist     : écriture JSON (mots, syllabes, diagnostics de timing).
+
+Entrées : --audio, --vocal-audio, --lyrics-file (mode align), --output,
+--progress-file, --mode extract|align.
+Sortie : JSON (--output) avec mots ancrés, syllabes, langues et diagnostics.
+Modèles : Whisper (large-v3 / large-v3-turbo / medium / small, via
+EZSCORE_WHISPER_MODEL ou chemins H:\\AIModels / H:\\EZScoreModels), CUDA requis.
+"""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +39,16 @@ CHUNK_SECONDS = 26.0
 OVERLAP_SECONDS = 2.0
 
 def write_json(path: str | Path, payload: dict) -> None:
+    """Écrit un JSON UTF-8 de façon atomique et durable (fsync + os.replace avec retries).
+
+    Args:
+        path: chemin du fichier JSON cible.
+        payload: objet sérialisable en JSON.
+
+    Raises:
+        PermissionError: si le renommage échoue après 20 tentatives et que
+            l'écriture directe de repli échoue aussi.
+    """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(payload, ensure_ascii=False)
@@ -56,6 +90,15 @@ def write_json(path: str | Path, payload: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 def progress(path: str | None, percent: int, stage: str, message: str, **extra) -> None:
+    """Publie la progression (pourcent, stage, message, champs extra) en JSON.
+
+    Args:
+        path: fichier de progrès ; aucun effet si None.
+        percent: pourcentage 0-100 (borné).
+        stage: nom de l'étape.
+        message: message lisible.
+        **extra: champs supplémentaires fusionnés dans le payload.
+    """
     if not path:
         return
     payload = {
@@ -68,11 +111,27 @@ def progress(path: str | None, percent: int, stage: str, message: str, **extra) 
     write_json(path, payload)
 
 def normalise_token(value: str) -> str:
+    """Normalise un mot pour la comparaison lexicale : minuscules, sans accents, ASCII filtré.
+
+    Args:
+        value: mot brut.
+
+    Returns:
+        str: forme normalisée (lettres a-z, chiffres, apostrophes conservés).
+    """
     value = unicodedata.normalize('NFKD', value.lower())
     value = ''.join(c for c in value if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9'’-]+", '', value)
 
 def normalise_section_type(label: str) -> str:
+    """Normalise un label de section en type canonique (aliases FR/EN : couplet->verse, refrain->chorus...).
+
+    Args:
+        label: label brut de section (ex. ``"Refrain 2"``).
+
+    Returns:
+        str: type canonique (verse, chorus, bridge, intro, outro, ``section`` par défaut).
+    """
     value=unicodedata.normalize('NFKD',label.lower())
     value=''.join(c for c in value if not unicodedata.combining(c))
     value=re.sub(r'\s+\d+\s*$','',value).strip()
@@ -80,6 +139,14 @@ def normalise_section_type(label: str) -> str:
     return aliases.get(value,'section')
 
 def section_label(line: str) -> str | None:
+    """Détecte un label de section sur une ligne (``[Refrain]`` ou ``Refrain:``).
+
+    Args:
+        line: ligne de texte brut.
+
+    Returns:
+        str | None: label de section ou None si la ligne n'en est pas un.
+    """
     s = line.strip()
     if not s:
         return None
@@ -99,6 +166,14 @@ def section_label(line: str) -> str | None:
 _CHORD_TOKEN_RE=re.compile(r'^(?:[A-G](?:#|b|♭)?(?:maj|min|m|dim|aug|sus|add|M)?(?:\d{0,2})?(?:\([^)]*\))?(?:/[A-G](?:#|b|♭)?)?|[._|-]|\([xX0-9]{4,8}\))$')
 
 def is_chord_line(line: str) -> bool:
+    """Heuristique : une ligne est une ligne d'accords si >= 72 % des tokens sont des accords.
+
+    Args:
+        line: ligne de texte brut.
+
+    Returns:
+        bool: True si la ligne contient au moins un accord et passe le seuil.
+    """
     tokens=re.findall(r'\S+',line.strip())
     if not tokens:
         return False
@@ -116,6 +191,17 @@ def is_chord_line(line: str) -> bool:
     return musical>0 and ok/max(1,len(tokens))>=0.72
 
 def source_tokens(text: str) -> list[dict]:
+    """Tokenise un texte de paroles fourni en mots avec section et marque de fin de ligne.
+
+    Les lignes d'accords sont ignorées ; la ponctuation éditoriale reste attachée
+    au mot précédent.
+
+    Args:
+        text: texte des paroles (LF/CRLF indifférent).
+
+    Returns:
+        list[dict]: mots (text, norm, line_break_after, section_label, section_type).
+    """
     rows=[]
     current_section=None
     current_section_type=None
@@ -157,6 +243,18 @@ def source_tokens(text: str) -> list[dict]:
     return rows
 
 def choose_model_path() -> str:
+    """Choisit le meilleur chemin de modèle Whisper disponible (précision d'abord).
+
+    Priorité : ``EZSCORE_WHISPER_MODEL``, puis large-v3, large-v3-turbo, medium,
+    small dans ``H:\\AIModels`` puis ``H:\\EZScoreModels``. Turbo n'est jamais
+    préféré pour l'extraction LyricsLab.
+
+    Returns:
+        str: chemin du fichier ``.pt`` retenu.
+
+    Raises:
+        RuntimeError: si aucun modèle n'est trouvé.
+    """
     explicit = os.environ.get('EZSCORE_WHISPER_MODEL')
     if explicit and Path(explicit).is_file():
         return explicit
@@ -181,6 +279,14 @@ def choose_model_path() -> str:
     )
 
 def dedupe_words(words: list[dict]) -> list[dict]:
+    """Déduplique les mots reconnus chevauchants (même forme, proches et superposés).
+
+    Args:
+        words: mots reconnus (start_ms, end_ms, norm, confidence).
+
+    Returns:
+        list[dict]: mots triés et dédupliqués (le plus confiant est conservé).
+    """
     words.sort(key=lambda row: (row['start_ms'], row['end_ms']))
     out: list[dict] = []
     for row in words:
@@ -197,6 +303,22 @@ def dedupe_words(words: list[dict]) -> list[dict]:
     return out
 
 def transcribe_multilingual(model, audio_path: str, progress_file: str | None) -> tuple[list[dict], list[dict]]:
+    """Transcrit l'audio par chunks de 26 s (chevauchement 2 s) avec Whisper.
+
+    La détection de langue est répétée sur chaque chunk (language=None) pour
+    les morceaux multilingues ; les chevauchements de chunk sont dédupliqués.
+
+    Args:
+        model: modèle Whisper chargé.
+        audio_path: chemin de l'audio (16 kHz mono via whisper.load_audio).
+        progress_file: fichier de progrès JSON optionnel.
+
+    Returns:
+        tuple: (mots horodatés avec confiance/langue, segments avec langue).
+
+    Raises:
+        RuntimeError: si l'audio est vide.
+    """
     import whisper
 
     audio = whisper.load_audio(audio_path)
@@ -213,6 +335,7 @@ def transcribe_multilingual(model, audio_path: str, progress_file: str | None) -
     starts = list(range(0, total_samples, step))
     count = len(starts)
 
+    # Phase transcribe : boucle sur les chunks avec progression 20→75 %.
     for index, start_sample in enumerate(starts):
         end_sample = min(total_samples, start_sample + chunk_samples)
         chunk = audio[start_sample:end_sample]
@@ -280,6 +403,17 @@ def transcribe_multilingual(model, audio_path: str, progress_file: str | None) -
     return words, segments
 
 def extracted_text(segments: list[dict]) -> str:
+    """Construit le texte proposé à partir des segments Whisper (mode extract).
+
+    Les frontières de phrases des segments sont conservées (l'utilisateur peut
+    éditer) ; une ligne vide est insérée aux changements de langue détectés.
+
+    Args:
+        segments: segments Whisper (text, language).
+
+    Returns:
+        str: texte des paroles extrait.
+    """
     # Keep phrase boundaries from Whisper segments. The user remains free to edit.
     rows = []
     previous_language = None
@@ -359,6 +493,17 @@ def _r386_forward_candidate(provided: list[dict], recognized: list[dict], pi: in
 
 
 def _r386_interpolate_small_gaps(rows: list[dict]) -> list[dict]:
+    """Interpole linéairement les petits trous (<= 4 mots) entre deux ancres temporelles.
+
+    Args:
+        rows: mots avec start_ms renseigné ou non.
+
+    Returns:
+        list[dict]: rows avec les trous comblés (confidence 0.18).
+
+    Raises:
+        RuntimeError: si aucun ancrage acoustique fiable.
+    """
     known = [i for i, row in enumerate(rows) if row.get('start_ms') is not None]
     if not known:
         raise RuntimeError('No reliable acoustic anchor found in provided lyrics')
@@ -381,6 +526,14 @@ def _r386_interpolate_small_gaps(rows: list[dict]) -> list[dict]:
 
 
 def detect_first_vocal_onset(audio_path: str | None) -> tuple[int | None, dict]:
+    """Détecte le premier onset vocal soutenu par RMS glissant (borne inférieure acoustique T0).
+
+    Args:
+        audio_path: chemin du stem vocal (lead_vocals) ou None.
+
+    Returns:
+        tuple: (onset en ms ou None, métadonnées de méthode/seuil).
+    """
     if not audio_path or not Path(audio_path).is_file():
         return None, {"method": "unavailable", "found": False}
     import numpy as np
@@ -460,6 +613,18 @@ def _r3810_similarity(a: str, b: str) -> float:
 
 
 def _r3810_match_score(source_norm: str, recognized_norm: str, confidence: float, source_pos: float, recognized_pos: float) -> float:
+    """Score d'appariement 1-1 entre un mot source et un mot reconnu (lexique + confiance - pénalité de position).
+
+    Args:
+        source_norm: forme normalisée du mot source.
+        recognized_norm: forme normalisée du mot reconnu.
+        confidence: confiance Whisper du mot reconnu.
+        source_pos: position relative du mot source (0-1).
+        recognized_pos: position relative du mot reconnu (0-1).
+
+    Returns:
+        float: score d'appariement.
+    """
     sim = _r3810_similarity(source_norm, recognized_norm)
     if sim >= 0.999:
         lexical = 6.0
@@ -592,6 +757,14 @@ def _r3813_letters(text: str) -> str:
     return "".join(ch for ch in str(text or "").lower() if ch.isalpha() or ch in "'’")
 
 def _r3813_syllabify_french(text: str) -> list[str]:
+    """Découpe orthographique d'un mot français en syllabes (noyaux vocaliques + coupe inter-consonantique).
+
+    Args:
+        text: mot brut.
+
+    Returns:
+        list[str]: syllabes (le mot entier si aucun noyau).
+    """
     raw = _r3813_letters(text)
     if not raw:
         return []
@@ -635,6 +808,18 @@ def _r3813_syllable_count(text: str) -> int:
     return max(1, len(_r3813_syllabify_french(text)))
 
 def _r3813_attach_syllables(rows: list[dict], acoustic_t0: int) -> list[dict]:
+    """Attache à chaque mot sa timeline syllabique (R38.13 : syllabes orthographiques + cadence locale).
+
+    La durée du mot est répartie entre syllabes au prorata des longueurs ;
+    le noyau est placé au centre de l'intervalle (affiné ensuite par RMS vocal).
+
+    Args:
+        rows: mots ancrés (start_ms, end_ms, confidence, alignment).
+        acoustic_t0: borne inférieure acoustique (ms).
+
+    Returns:
+        list[dict]: rows enrichis du champ ``syllables`` (text, start/nucleus/end_ms...).
+    """
     previous_start = acoustic_t0 - 1
     for word_index, row in enumerate(rows):
         syllables = _r3813_syllabify_french(row.get("text") or "")
@@ -673,6 +858,18 @@ def _r3813_attach_syllables(rows: list[dict], acoustic_t0: int) -> list[dict]:
     return rows
 
 def _r3810_curve_sample(left_time: int, right_time: int, recognized_times: list[int], position: int, count: int) -> int:
+    """Échantillonne une courbe d'interpolation monotone entre deux ancres via les temps reconnus.
+
+    Args:
+        left_time: temps de l'ancre gauche (ms).
+        right_time: temps de l'ancre droite (ms).
+        recognized_times: temps des mots reconnus servant de points de contrôle.
+        position: position 1-based sur la courbe.
+        count: nombre total de positions.
+
+    Returns:
+        int: temps interpolé (ms), borné par les ancres.
+    """
     if count <= 0:
         return left_time
     controls: list[tuple[float, float]] = [(0.0, float(left_time))]
@@ -873,12 +1070,37 @@ def _r3817a_median(values, fallback):
 
 
 def _r3817a_cadence_ms(recognized):
+    """Cadence médiane entre mots reconnus (différences de 90 à 1800 ms), bornée à [220, 950] ms.
+
+    Args:
+        recognized: mots reconnus (start_ms).
+
+    Returns:
+        float: cadence médiane en ms.
+    """
     starts = [int(r.get("start_ms", 0) or 0) for r in recognized]
     diffs = [b-a for a,b in zip(starts, starts[1:]) if 90 <= b-a <= 1800]
     return max(220.0, min(950.0, _r3817a_median(diffs, 480.0)))
 
 
 def _r3810_sequential_mapping(provided, recognized, acoustic_t0):
+    """Alignement séquentiel global (R38.17A) par programmation dynamique monotonic.
+
+    Tous les mots source participent (la version antérieure ignorait le mot 0).
+    Opérations : match 1-1, match 2-1 (deux mots source -> un mot reconnu),
+    match 1-2, saut source, saut reconnu.
+
+    Args:
+        provided: mots du texte fourni (norm).
+        recognized: mots Whisper reconnus (norm, confidence, start_ms, end_ms).
+        acoustic_t0: borne inférieure acoustique (ms).
+
+    Returns:
+        tuple: (mapping source_index -> (r0, r1), mots reconnus retenus).
+
+    Raises:
+        RuntimeError: si aucun mot reconnu après la borne acoustique ou si le traceback échoue.
+    """
     # IMPORTANT R38.17A:
     # all source words participate. The old code used provided[1:] and therefore
     # forced source word 0 to the RMS trigger even when that trigger was not speech.
@@ -977,6 +1199,17 @@ def _r3810_sequential_mapping(provided, recognized, acoustic_t0):
 
 
 def _r3817a_effective_t0(provided, mapping, rec, raw_t0):
+    """Calcule le T0 effectif : le RMS n'est qu'une borne inférieure, pas forcément le mot 0.
+
+    Args:
+        provided: mots du texte fourni.
+        mapping: mapping issu de l'alignement séquentiel.
+        rec: mots reconnus retenus.
+        raw_t0: onset RMS brut (ms).
+
+    Returns:
+        tuple: (effective_t0 en ms, dict de diagnostics de méthode).
+    """
     # RMS is a lower search bound, not automatically the timestamp of word 0.
     if not mapping:
         return raw_t0, {
@@ -1015,6 +1248,18 @@ def _r3817a_effective_t0(provided, mapping, rec, raw_t0):
 
 
 def _r3810_apply_mapping(provided, mapping, rec, acoustic_t0):
+    """Applique le mapping à la timeline (variante R38.17A) : ancres lexicales puis ré-échantillonnage syllabique des trous.
+
+    Args:
+        provided: mots du texte fourni.
+        mapping: mapping source_index -> (r0, r1).
+        rec: mots reconnus retenus.
+        acoustic_t0: T0 effectif (ms).
+
+    Returns:
+        list[dict]: rows horodatées, monotones, avec alignement (lexical_anchor /
+        syllabic_acoustic_resample).
+    """
     rows = [
         dict(row, start_ms=None, end_ms=None, confidence=0.0, language=None)
         for row in provided
@@ -1137,6 +1382,24 @@ def _r3810_apply_mapping(provided, mapping, rec, acoustic_t0):
 
 
 def align_provided_text(provided, recognized, first_vocal_onset_ms=None):
+    """Ancre le texte fourni sur la timeline acoustique (variante effective R38.17A).
+
+    Séquence t0→tn unique et monotone : alignement séquentiel global, T0 effectif
+    calibré, application du mapping, puis découpage syllabique (R38.13).
+
+    Args:
+        provided: mots du texte fourni (source_tokens).
+        recognized: mots Whisper horodatés.
+        first_vocal_onset_ms: onset RMS du premier chant (ms), ou None (repli sur
+            le premier mot reconnu).
+
+    Returns:
+        list[dict]: mots ancrés (start_ms/end_ms/confidence/alignment/syllables),
+        enrichis du diagnostic ``_r3817_timing``.
+
+    Raises:
+        RuntimeError: si Whisper n'a retourné aucun mot horodaté.
+    """
     if not provided:
         return []
     if not recognized:
@@ -1294,6 +1557,20 @@ def _r3817c_strict_vocal_start(vocal_audio_path, lower_ms, upper_ms):
 
 
 def _r3817c_repair_leading_prefix(rows, recognized, raw_vocal_onset_ms, vocal_audio_path):
+    """Répare uniquement le préfixe précédant le premier ancrage lexical (R38.17C).
+
+    Les timings post-ancrage sont délibérément préservés ; le nouveau départ
+    s'appuie sur un onset vocal strict et/ou les contrôles Whisper.
+
+    Args:
+        rows: mots ancrés (start_ms, alignment).
+        recognized: mots Whisper reconnus.
+        raw_vocal_onset_ms: onset RMS brut (ms).
+        vocal_audio_path: stem lead_vocals pour l'onset strict.
+
+    Returns:
+        dict | None: diagnostics de la réparation, ou None si rien à réparer.
+    """
     if not rows or not recognized:
         return None
 
@@ -1421,6 +1698,12 @@ def _r3817c_repair_leading_prefix(rows, recognized, raw_vocal_onset_ms, vocal_au
 
 
 def _r3817c_refine_syllable_nuclei(rows, vocal_audio_path):
+    """Affine le noyau de chaque syllabe par pic RMS local sur le stem lead_vocals (R38.17C).
+
+    Args:
+        rows: mots ancrés avec leurs syllabes.
+        vocal_audio_path: chemin du stem vocal (ignoré si absent).
+    """
     if not vocal_audio_path or not Path(vocal_audio_path).is_file():
         return
     try:
@@ -1459,6 +1742,11 @@ def _r3817c_refine_syllable_nuclei(rows, vocal_audio_path):
             syl["nucleus_method"] = "local_vocal_rms_peak"
 
 def main() -> None:
+    """CLI LyricsLab : mode ``extract`` (texte proposé) ou ``align`` (texte fourni ancré).
+
+    Raises:
+        RuntimeError: si CUDA est indisponible, aucun modèle Whisper, ou entrée invalide.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument('--audio', required=True)
     parser.add_argument('--vocal-audio')
@@ -1468,6 +1756,7 @@ def main() -> None:
     parser.add_argument('--mode', choices=['extract', 'align'], default='align')
     args = parser.parse_args()
 
+    # Phase load : vérification CUDA puis chargement du modèle Whisper.
     progress(args.progress_file, 3, 'load', 'Préparation LyricsLab')
 
     import torch
@@ -1480,6 +1769,7 @@ def main() -> None:
     progress(args.progress_file, 8, 'model', f'Chargement {Path(model_path).name} sur CUDA')
     model = whisper.load_model(model_path, device='cuda')
 
+    # Phase transcribe : chunks multilingues avec timestamps de mots.
     words, segments = transcribe_multilingual(model, args.audio, args.progress_file)
     if not words and not segments:
         raise RuntimeError('Whisper returned no lyrics')
@@ -1490,6 +1780,7 @@ def main() -> None:
         if lang and lang not in languages:
             languages.append(lang)
 
+    # Phase extract : mode extract = texte proposé brut, sans alignement.
     if args.mode == 'extract':
         progress(args.progress_file, 82, 'extract', 'Construction du texte proposé')
         text = extracted_text(segments)
@@ -1525,6 +1816,8 @@ def main() -> None:
     if not words:
         raise RuntimeError('Whisper returned no timed words')
 
+    # Phase align : onset vocal RMS, alignement séquentiel, réparation du préfixe,
+    # affinage des noyaux syllabiques, puis persistance JSON.
     progress(args.progress_file, 82, 'align', 'Ancrage du texte fourni sur la timeline')
     vocal_onset_ms, onset_meta = detect_first_vocal_onset(args.vocal_audio)
     if vocal_onset_ms is None:

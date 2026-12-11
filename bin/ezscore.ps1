@@ -1,3 +1,47 @@
+<#
+.SYNOPSIS
+    Lanceur unifié d'EZScore : démarre, arrête et supervise FrankenPHP et l'Analysis Worker headless.
+
+.DESCRIPTION
+    Point d'entrée unique (bin/ezscore.ps1) pour piloter l'environnement EZScore en local :
+    démarrage, arrêt, redémarrage et état de FrankenPHP (php-server sur 127.0.0.1:8501, exposé
+    publiquement via Cloudflare sur ezscore.logandplay.com) et de l'Analysis Worker Python
+    headless, ainsi que la gestion des modes maintenance 503 pour le site local (dev) et le
+    site public (prod). Prérequis : FrankenPHP installé sous H:\FRANKENPHP, venv Python sous
+    .venv-py313, et .env.local pour le token du worker.
+
+.PARAMETER Action
+    Commande à exécuter : start, stop, restart, status, dev, prod ou help. Position 0, défaut "help".
+
+.PARAMETER Mode
+    Pour les commandes dev/prod uniquement : "on" remet le site en ligne (retire le flag de
+    maintenance), "off" active la maintenance 503 (pose le flag). Position 1.
+
+.PARAMETER State
+    Paramètre positionnel de réserve (position 2), non utilisé par les commandes actuelles.
+
+.PARAMETER h
+    Switch d'aide (alias de "help") : affiche l'aide et quitte.
+
+.EXAMPLE
+    bin\ezscore.ps1 start
+    Démarre FrankenPHP (:8501) et l'Analysis Worker headless, puis vérifie la santé HTTP.
+
+.EXAMPLE
+    bin\ezscore.ps1 prod off
+    Passe le site public en maintenance 503 (le site local 127.0.0.1 reste inchangé).
+
+.EXAMPLE
+    bin\ezscore.ps1 status
+    Affiche l'état de FrankenPHP, du worker et des flags de maintenance.
+
+.NOTES
+    Effets de bord : crée/retire les fichiers var\maintenance.local.on et var\maintenance.prod.on,
+    démarre/arrête des processus (frankenphp.exe, python.exe run_headless.py), pré-chauffe le
+    cache Symfony en CLI. Le token ANALYSIS_WORKER_TOKEN est lu dans .env.local (généré au
+    besoin par scripts\ensure_analysis_worker_token.ps1).
+#>
+
 param(
     [Parameter(Position = 0)]
     [string]$Action = "help",

@@ -26,9 +26,39 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Gestion des événements (sessions) EZScore (préfixe /events).
+ *
+ * Liste paginée/filtrable des événements visibles par l'utilisateur,
+ * création d'un événement (brouillon) lié à un groupe et une playlist,
+ * page de détail avec participants, mise à jour, validation (invitation
+ * des membres du groupe par e-mail), RSVP des participants, gestion du
+ * groupe/des playlists associés et ajout/retrait de participants en masse.
+ * Les droits fins sont délégués aux ACL (AclPrivilege).
+ *
+ * Dépendances clés : EntityManagerInterface, ListPagination, EventMailer.
+ *
+ * Routes principales : GET|POST /events (app_events), GET /events/{id}
+ * (app_event_show), POST /events/{id}/validate|rsvp|delete, etc.
+ */
 #[Route('/events')]
 final class EventController extends AbstractController
 {
+    /**
+     * GET|POST /events (name: app_events)
+     *
+     * GET : liste paginée des événements visibles (créés par soi, ou non
+     * brouillons avec participation ou appartenance au groupe), avec
+     * filtres texte/lettre/statut/période, invitations reçues et listes
+     * des groupes/playlists autorisés pour la création.
+     * POST : crée un événement brouillon (titre, dates, groupe, playlist)
+     * après jeton CSRF et vérification des droits GROUP_EDIT/PLAYLIST_EDIT ;
+     * le créateur devient participant accepté.
+     *
+     * @param Request                $request    Requête HTTP (filtres en GET, formulaire de création en POST)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (repositories Event, EventParticipant, etc.)
+     * @param ListPagination         $pagination Service de pagination et filtres
+     */
     #[Route('', name: 'app_events', methods: ['GET', 'POST'])]
     public function index(
         Request $request,
@@ -178,6 +208,18 @@ final class EventController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /events/{id} (name: app_event_show)
+     *
+     * Page de détail d'un événement (droit EVENT_VIEW) : informations,
+     * participation de l'utilisateur courant et liste paginée/filtrable des
+     * participants (texte, lettre, statut).
+     *
+     * @param Event                  $event      Événement consulté (paramètre de route converti par Doctrine)
+     * @param Request                $request    Requête HTTP (filtres de la liste des participants)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (repository EventParticipant)
+     * @param ListPagination         $pagination Service de pagination des participants
+     */
     #[Route('/{id}', name: 'app_event_show', requirements: ['id' => '\\d+'], methods: ['GET'])]
     public function show(
         Event $event,
@@ -253,6 +295,16 @@ final class EventController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /events/{id}/session-playlist (name: app_event_session_playlist)
+     *
+     * Affiche la playlist de la session d'un événement (morceaux dans
+     * l'ordre) et le LiveRun actuellement en direct ; 404 si aucune
+     * playlist n'est associée. Droit EVENT_VIEW requis.
+     *
+     * @param Event                  $event Événement ciblé (paramètre de route)
+     * @param EntityManagerInterface $em    Entity manager Doctrine (repositories PlaylistItem, LiveRun)
+     */
     #[Route('/{id}/session-playlist', name: 'app_event_session_playlist', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function sessionPlaylist(
         Event $event,
@@ -281,6 +333,16 @@ final class EventController extends AbstractController
             'active_live_run' => $activeLiveRun,
         ]);
     }
+    /**
+     * POST /events/{id}/update (name: app_event_update)
+     *
+     * Met à jour un événement (titre, description, dates, lieu, statut)
+     * par un gestionnaire (droit EVENT_MANAGE, jeton CSRF requis).
+     *
+     * @param Event                  $event   Événement à modifier (paramètre de route)
+     * @param Request                $request Requête HTTP (formulaire + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/{id}/update', name: 'app_event_update', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function update(Event $event, Request $request, EntityManagerInterface $em): Response
     {
@@ -310,6 +372,17 @@ final class EventController extends AbstractController
         return $this->redirectToRoute('app_event_show', ['_locale' => $request->getLocale(), 'id' => $event->getId()]);
     }
 
+    /**
+     * POST /events/{id}/group (name: app_event_set_group)
+     *
+     * Affecte le groupe de l'événement (appel AJAX, jeton CSRF) ; crée le
+     * lien PlaylistGroup manquant si les droits le permettent.
+     * 422 si le groupe est invalide. Droit EVENT_MANAGE requis.
+     *
+     * @param Event                  $event   Événement ciblé (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/{id}/group', name: 'app_event_set_group', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function setGroup(
         Event $event,
@@ -342,6 +415,17 @@ final class EventController extends AbstractController
         return $this->json(['ok' => true, 'changed' => 1]);
     }
 
+    /**
+     * POST /events/{id}/playlist (name: 'app_event_set_playlist')
+     *
+     * Affecte la playlist de l'événement (appel AJAX, jeton CSRF) ; crée le
+     * lien PlaylistGroup manquant si les droits le permettent.
+     * 422 si la playlist est invalide. Droit EVENT_MANAGE requis.
+     *
+     * @param Event                  $event   Événement ciblé (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/{id}/playlist', name: 'app_event_set_playlist', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function setPlaylist(Event $event, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -370,6 +454,18 @@ final class EventController extends AbstractController
         return $this->json(['ok' => true, 'changed' => 1]);
     }
 
+    /**
+     * POST /events/{id}/participants/bulk-add (name: app_event_participants_bulk_add)
+     *
+     * Ajoute en masse des participants à l'événement (appel AJAX, jeton CSRF)
+     * parmi les utilisateurs éligibles (membres du groupe ou de la
+     * playlist) et envoie les invitations par e-mail. 409 si la session
+     * n'est pas validée. Droit EVENT_INVITE requis.
+     *
+     * @param Event                  $event   Événement ciblé (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (persist + flush)
+     */
     #[Route('/{id}/participants/bulk-add', name: 'app_event_participants_bulk_add', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function addParticipants(
         Event $event,
@@ -408,6 +504,17 @@ final class EventController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $changed]);
     }
 
+    /**
+     * POST /events/{id}/participants/bulk-remove (name: app_event_participants_bulk_remove)
+     *
+     * Retire en masse des participants de l'événement (appel AJAX, jeton
+     * CSRF) sans toucher au créateur. 409 si la session n'est pas validée.
+     * Droit EVENT_INVITE requis.
+     *
+     * @param Event                  $event   Événement ciblé (paramètre de route)
+     * @param Request                $request Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (remove + flush)
+     */
     #[Route('/{id}/participants/bulk-remove', name: 'app_event_participants_bulk_remove', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function removeParticipants(Event $event, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -434,6 +541,19 @@ final class EventController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $changed]);
     }
 
+    /**
+     * POST /events/{id}/validate (name: app_event_validate)
+     *
+     * Valide une session (réservé au créateur, jeton CSRF) : ajoute tous
+     * les membres actifs du groupe comme participants (créateur accepté,
+     * autres invités) puis envoie les invitations par e-mail via
+     * EventMailer. Groupe et playlist obligatoires.
+     *
+     * @param Event                  $event   Événement à valider (paramètre de route)
+     * @param Request                $request Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (persist + flush)
+     * @param EventMailer            $mailer  Service d'envoi des invitations par e-mail
+     */
     #[Route('/{id}/validate', name: 'app_event_validate', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function validateSession(Event $event, Request $request, EntityManagerInterface $em, EventMailer $mailer): Response
     {
@@ -474,6 +594,16 @@ final class EventController extends AbstractController
         $this->addFlash('success', 'event.validated');
         return $this->redirectToRoute('app_event_show', ['_locale' => $request->getLocale(), 'id' => $event->getId()]);
     }
+    /**
+     * POST /events/{id}/rsvp (name: app_event_rsvp)
+     *
+     * Enregistre la réponse RSVP de l'utilisateur courant (participant de
+     * l'événement, jeton CSRF requis) : accepted, declined, etc.
+     *
+     * @param Event                  $event   Événement concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champ status + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/{id}/rsvp', name: 'app_event_rsvp', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function rsvp(Event $event, Request $request, EntityManagerInterface $em): Response
     {
@@ -500,6 +630,16 @@ final class EventController extends AbstractController
         return $this->redirectToRoute('app_event_show', ['_locale' => $request->getLocale(), 'id' => $event->getId()]);
     }
 
+    /**
+     * POST /events/{id}/delete (name: app_event_delete)
+     *
+     * Supprime un événement (droit EVENT_MANAGE, jeton CSRF requis) et
+     * redirige vers la liste des événements.
+     *
+     * @param Event                  $event   Événement à supprimer (paramètre de route)
+     * @param Request                $request Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (remove + flush)
+     */
     #[Route('/{id}/delete', name: 'app_event_delete', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function delete(Event $event, Request $request, EntityManagerInterface $em): Response
     {

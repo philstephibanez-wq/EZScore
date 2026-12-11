@@ -8,8 +8,22 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
+/**
+ * Garde d'authentification par jeton partagé (variable ANALYSIS_WORKER_TOKEN)
+ * pour l'API interne du worker d'analyse. Le jeton peut être transmis via
+ * l'en-tête X-EZScore-Analysis-Token ou un Authorization: Bearer.
+ */
 final class AnalysisWorkerTokenGuard
 {
+    /**
+     * Vérifie que la requête porte un jeton worker valide (comparaison à temps
+     * constant).
+     *
+     * @param Request $request Requête HTTP entrante.
+     * @return void
+     * @throws ServiceUnavailableHttpException Si aucun jeton n'est configuré côté serveur.
+     * @throws AccessDeniedHttpException Si le jeton fourni est absent ou invalide.
+     */
     public function assertAuthorized(Request $request): void
     {
         $expected = trim((string) (

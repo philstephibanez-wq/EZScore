@@ -11,6 +11,25 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
+/**
+ * Commande console « app:mailing:worker ».
+ *
+ * Worker de traitement asynchrone des envois de mail de publication de
+ * nouvelles chansons (file d'attente gérée par SongPublicationWorker).
+ *
+ * Options :
+ *   --once   : traite au plus un job puis quitte ;
+ *   --sleep  : secondes de pause quand la file est vide (défaut : 2, min : 1) ;
+ *   --limit  : nombre maximal de jobs à traiter avant de quitter
+ *              (0 = illimité, défaut : 0).
+ *
+ * Exemples d'appel :
+ *   php bin/console app:mailing:worker                 # boucle infinie
+ *   php bin/console app:mailing:worker --once         # un seul job
+ *   php bin/console app:mailing:worker --limit=50 --sleep=5
+ *
+ * Code retour : 0 (toujours, après arrêt propre de la boucle).
+ */
 #[AsCommand(
     name: 'app:mailing:worker',
     description: 'Process queued new-song publication mailings asynchronously.',
@@ -31,6 +50,13 @@ final class SongPublicationMailWorkerCommand extends Command
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Maximum number of jobs to claim before exit; 0 means unlimited.', '0');
     }
 
+    /**
+     * Exécute la boucle du worker : réclame et traite les jobs de mailing un
+     * par un via SongPublicationWorker::processOne(), en respectant les
+     * options --once, --limit et --sleep, jusqu'à épuisement ou arrêt demandé.
+     *
+     * @return int Command::SUCCESS à l'arrêt de la boucle
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $once = (bool) $input->getOption('once');

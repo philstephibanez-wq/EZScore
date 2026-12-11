@@ -9,15 +9,36 @@ use App\Domain\Song\SongTimelineEvent;
 use App\Domain\Song\SongTimelineEventRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
+/**
+ * Applique le résultat d'une analyse d'accords à la timeline d'un morceau :
+ * remplace les beats et accords existants, crée les événements d'accords par
+ * profil (beginner, intermediate, expert) et met à jour la tonalité et la
+ * signature temporelle du morceau.
+ *
+ * Dépendances clés : SongTimelineEventRepository, EntityManagerInterface.
+ */
 final class ChordTimelineResultService
 {
     public const PROFILES = ['beginner', 'intermediate', 'expert'];
 
+    /**
+     * @param SongTimelineEventRepository $timeline Dépôt des événements de timeline.
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     */
     public function __construct(
         private readonly SongTimelineEventRepository $timeline,
         private readonly EntityManagerInterface $em,
     ) {}
 
+    /**
+     * Remplace la timeline harmonique du morceau par le résultat d'analyse fourni.
+     *
+     * @param Song $song Morceau concerné.
+     * @param array $result Résultat brut de l'analyse (beats, profiles, key,
+     *                      time_signature, downbeat_phase, version).
+     * @return array Statistiques appliquées (schema_version, nombre de beats,
+     *               compte par profil, tonalité, signature, downbeat_phase).
+     */
     public function apply(Song $song, array $result): array
     {
         // R35.9: fresh harmonic analysis is authoritative.

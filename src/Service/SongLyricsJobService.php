@@ -11,10 +11,25 @@ use App\Domain\User\User;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 
+/**
+ * Cycle de vie des jobs d'analyse de paroles (kind « lyrics », modes
+ * « align » / « extract ») : mise en file (avec écriture du fichier de
+ * paroles pour l'alignement), réclamation atomique par le worker, suivi du
+ * dernier job / job actif, complétion et échec.
+ *
+ * Dépendances clés : EntityManagerInterface, AnalysisJobRepository,
+ * Connection DBAL, LyricsTimelineStorage.
+ */
 final class SongLyricsJobService
 {
     public const KIND = 'lyrics';
 
+    /**
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     * @param AnalysisJobRepository $jobs Dépôt des jobs d'analyse.
+     * @param Connection $connection Connexion DBAL (réclamation atomique).
+     * @param LyricsTimelineStorage $storage Stockage des artefacts LyricsLab.
+     */
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly AnalysisJobRepository $jobs,
@@ -22,6 +37,20 @@ final class SongLyricsJobService
         private readonly LyricsTimelineStorage $storage,
     ) {}
 
+    /**
+     * Met en file un job d'analyse de paroles (réutilise le job actif de même
+     * mode).
+     *
+     * @param Song $song Morceau à analyser.
+     * @param User $user Utilisateur demandeur.
+     * @param string $mode Mode d'analyse : « align » (alignement sur un texte
+     *                    fourni) ou « extract » (extraction seule).
+     * @return AnalysisJob
+     * @throws \InvalidArgumentException Si le mode est invalide.
+     * @throws \DomainException Si un job actif d'un autre mode existe
+     *                           (lyrics_job_mode_conflict) ou si le mode « align »
+     *                           est demandé sans texte de paroles (lyrics_text_required).
+     */
     public function queue(Song $song, User $user, string $mode = 'align'): AnalysisJob
     {
         if (!in_array($mode, ['align', 'extract'], true)) {
@@ -59,6 +88,12 @@ final class SongLyricsJobService
         return $job;
     }
 
+    /**
+     * Réclame atomiquement le plus ancien job de paroles en file (passage à
+     * Running) ; 3 tentatives en cas de contention.
+     *
+     * @return AnalysisJob|null Null si aucun job n'est en attente.
+     */
     public function claimNext(): ?AnalysisJob
     {
         for ($attempt = 0; $attempt < 3; ++$attempt) {
@@ -91,6 +126,12 @@ final class SongLyricsJobService
         return null;
     }
 
+    /**
+     * Retourne le dernier job de paroles créé pour le morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @return AnalysisJob|null
+     */
     public function latest(Song $song): ?AnalysisJob
     {
         return $this->jobs->createQueryBuilder('job')
@@ -105,6 +146,12 @@ final class SongLyricsJobService
             ->getOneOrNullResult();
     }
 
+    /**
+     * Retourne le job de paroles actif (en file ou en cours) du morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @return AnalysisJob|null
+     */
     public function findActive(Song $song): ?AnalysisJob
     {
         return $this->jobs->createQueryBuilder('job')
@@ -123,12 +170,26 @@ final class SongLyricsJobService
             ->getOneOrNullResult();
     }
 
+    /**
+     * Marque le job de paroles comme terminé avec son résultat.
+     *
+     * @param AnalysisJob $job Job concerné.
+     * @param array $result Résultat de l'analyse.
+     * @return void
+     */
     public function complete(AnalysisJob $job, array $result): void
     {
         $job->complete($result);
         $this->em->flush();
     }
 
+    /**
+     * Marque le job de paroles comme échoué (code tronqué à 80 caractères).
+     *
+     * @param AnalysisJob $job Job concerné.
+     * @param string $error Message d'erreur.
+     * @return void
+     */
     public function fail(AnalysisJob $job, string $error): void
     {
         $job->fail(trim($error) !== '' ? mb_substr(trim($error), 0, 80) : 'lyrics_failed');

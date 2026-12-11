@@ -7,6 +7,14 @@ namespace App\Service;
 use App\Domain\Song\Song;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Stockage disque des stems sous var/storage/stems/song-<id>/<sha256> :
+ * chemins (progression, log, source audio, stems du run courant via
+ * current.json), manifeste, présence d'un set de stems complet, ménage des
+ * anciens hashes audio et suppression par morceau.
+ *
+ * Dépendances clés : projectDir (kernel.project_dir).
+ */
 final class SongStemStorage
 {
     public const STEMS = ['lead_vocals',
@@ -18,11 +26,21 @@ final class SongStemStorage
         'other',
     ];
 
+    /**
+     * @param string $projectDir Répertoire racine du projet.
+     */
     public function __construct(
         #[Autowire('%kernel.project_dir%')]
         private readonly string $projectDir,
     ) {}
 
+    /**
+     * Racine de stockage des stems du morceau (sans création de répertoire).
+     *
+     * @param Song $song Morceau concerné.
+     * @return string
+     * @throws \RuntimeException Si le hash audio source est invalide.
+     */
     public function storageRoot(Song $song): string
     {
         $hash = $song->getAudioSha256();
@@ -38,17 +56,35 @@ final class SongStemStorage
             . DIRECTORY_SEPARATOR . $hash;
     }
 
+    /**
+     * Chemin du fichier de progression de la séparation en stems.
+     *
+     * @param Song $song Morceau concerné.
+     * @return string
+     */
     public function progressPath(Song $song): string
     {
         return $this->storageRoot($song) . DIRECTORY_SEPARATOR . 'progress.json';
     }
 
+    /**
+     * Chemin du journal du worker de séparation.
+     *
+     * @param Song $song Morceau concerné.
+     * @return string
+     */
     public function logPath(Song $song): string
     {
         return $this->storageRoot($song) . DIRECTORY_SEPARATOR . 'worker.log';
     }
 
 
+    /**
+     * Indique si un journal de worker non vide existe pour le morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @return bool
+     */
     public function logExists(Song $song): bool
     {
         $path = $this->logPath($song);
@@ -56,6 +92,14 @@ final class SongStemStorage
         return is_file($path) && filesize($path) > 0;
     }
 
+    /**
+     * Lit la fin du journal du worker (60 Ko par défaut, borné entre 4 Ko et
+     * 250 Ko).
+     *
+     * @param Song $song Morceau concerné.
+     * @param int $maxBytes Taille maximale lue.
+     * @return string Contenu lu, chaîne vide si absent.
+     */
     public function readLogTail(Song $song, int $maxBytes = 60000): string
     {
         $path = $this->logPath($song);
@@ -90,6 +134,13 @@ final class SongStemStorage
         }
     }
 
+    /**
+     * Chemin absolu de l'audio source importé du morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @return string
+     * @throws \RuntimeException Si aucun audio source n'est persisté.
+     */
     public function sourcePath(Song $song): string
     {
         $relative = trim((string) $song->getAudioStoragePath());
@@ -137,6 +188,13 @@ final class SongStemStorage
         return is_array($payload) ? $payload : null;
     }
 
+    /**
+     * Chemin du fichier stem (.wav) du run courant, s'il existe et est non vide.
+     *
+     * @param Song $song Morceau concerné.
+     * @param string $name Nom du stem (voir STEMS).
+     * @return string|null
+     */
     public function stemPath(Song $song, string $name): ?string
     {
         if (!in_array($name, self::STEMS, true)) {
@@ -153,6 +211,13 @@ final class SongStemStorage
         return is_file($path) && filesize($path) > 0 ? $path : null;
     }
 
+    /**
+     * Indique si tous les stems du run courant sont présents (manifeste valide
+     * requis).
+     *
+     * @param Song $song Morceau concerné.
+     * @return bool
+     */
     public function hasCompleteStems(Song $song): bool
     {
         $manifest = $this->manifest($song);
@@ -170,6 +235,13 @@ final class SongStemStorage
     }
 
 
+    /**
+     * Supprime les répertoires de stems des anciens hashes audio du morceau,
+     * en ne conservant que le hash courant.
+     *
+     * @param Song $song Morceau concerné.
+     * @return void
+     */
     public function pruneOtherAudioHashes(Song $song): void
     {
         $currentHash = (string) $song->getAudioSha256();
@@ -198,6 +270,12 @@ final class SongStemStorage
         }
     }
 
+    /**
+     * Supprime récursivement tous les stems d'un morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @return void
+     */
     public function deleteForSong(Song $song): void
     {
         $songDir = $this->projectDir

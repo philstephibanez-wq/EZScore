@@ -21,6 +21,23 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 
+/**
+ * Mode karaoké d'un morceau, en solo ou dans une session (événement).
+ *
+ * Affiche la page karaoké d'un morceau (solo, droit SONG_EDIT) ou d'un
+ * morceau de la playlist d'une session (droit EVENT_VIEW), et expose les
+ * endpoints de la session : réglages (capo, signature, profil d'accords),
+ * profil d'accords, mixage des stems par l'utilisateur et lecture audio des
+ * pistes. Le conducteur de la session (créateur de l'événement) peut
+ * modifier les réglages et le mix.
+ *
+ * Dépendances clés : CsrfTokenManagerInterface, EntityManagerInterface,
+ * SongTimelineEventRepository, UserSongStemMixRepository,
+ * SongStemPlaybackStorage.
+ *
+ * Routes principales : GET /song/{id}/karaoke (app_song_karaoke),
+ * GET /events/{eventId}/karaoke/{songId} (app_event_karaoke).
+ */
 final class KaraokeController extends AbstractController
 {
     private const TIME_SIGNATURES = [
@@ -31,6 +48,18 @@ final class KaraokeController extends AbstractController
 
     public function __construct(private readonly CsrfTokenManagerInterface $csrf) {}
 
+    /**
+     * GET /song/{id}/karaoke (name: app_song_karaoke)
+     *
+     * Page karaoké solo d'un morceau (droit SONG_EDIT requis) : affiche la
+     * timeline (beats, accords, paroles), le mixage des stems de
+     * l'utilisateur et les URL de lecture audio.
+     *
+     * @param Song                        $song      Morceau (paramètre de route converti par Doctrine)
+     * @param SongTimelineEventRepository $timeline  Repository des événements de timeline (beats/accords/paroles)
+     * @param UserSongStemMixRepository   $mixes     Repository des mixages de stems de l'utilisateur
+     * @param SongStemPlaybackStorage     $playback  Stockage de lecture des stems (disponibilité)
+     */
     #[Route('/song/{id}/karaoke', name: 'app_song_karaoke', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function song(
         Song $song,
@@ -59,6 +88,21 @@ final class KaraokeController extends AbstractController
         );
     }
 
+    /**
+     * GET /events/{eventId}/karaoke/{songId} (name: app_event_karaoke)
+     *
+     * Page karaoké d'un morceau dans une session (droit EVENT_VIEW, morceau
+     * présent dans la playlist de l'événement) : mêmes données que le solo,
+     * plus la navigation entre morceaux de la session ; seul le conducteur
+     * (créateur de l'événement) peut piloter.
+     *
+     * @param int                         $eventId   Identifiant de l'événement (paramètre de route)
+     * @param int                         $songId    Identifiant du morceau (paramètre de route)
+     * @param EntityManagerInterface      $em        Entity manager Doctrine (repositories Event, Song)
+     * @param SongTimelineEventRepository $timeline  Repository des événements de timeline
+     * @param UserSongStemMixRepository   $mixes     Repository des mixages de stems
+     * @param SongStemPlaybackStorage     $playback  Stockage de lecture des stems
+     */
     #[Route('/events/{eventId}/karaoke/{songId}', name: 'app_event_karaoke', requirements: ['eventId' => '\d+', 'songId' => '\d+'], methods: ['GET'])]
     public function sessionSong(
         int $eventId,
@@ -99,6 +143,18 @@ final class KaraokeController extends AbstractController
         );
     }
 
+    /**
+     * POST /events/{eventId}/karaoke/{songId}/settings (name: app_event_karaoke_settings)
+     *
+     * Enregistre les réglages karaoké du morceau dans la session (capo,
+     * signature rythmique, profil d'analyse des accords) ; réservé au
+     * conducteur de la session, jeton CSRF requis. 422 si un réglage est invalide.
+     *
+     * @param int                    $eventId Identifiant de l'événement
+     * @param int                    $songId  Identifiant du morceau
+     * @param Request                $request Requête HTTP (champs capo, time_signature, chord_analysis_level + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/events/{eventId}/karaoke/{songId}/settings', name: 'app_event_karaoke_settings', requirements: ['eventId' => '\d+', 'songId' => '\d+'], methods: ['POST'])]
     public function saveSessionSettings(
         int $eventId,
@@ -136,6 +192,18 @@ final class KaraokeController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /events/{eventId}/karaoke/{songId}/profile (name: app_event_karaoke_profile)
+     *
+     * Enregistre le profil d'affichage des accords (beginner/intermediate/
+     * expert) pour le morceau dans la session ; réservé au conducteur,
+     * jeton CSRF requis. 422 si le profil est invalide.
+     *
+     * @param int                    $eventId Identifiant de l'événement
+     * @param int                    $songId  Identifiant du morceau
+     * @param Request                $request Requête HTTP (payload JSON avec profile + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/events/{eventId}/karaoke/{songId}/profile', name: 'app_event_karaoke_profile', requirements: ['eventId' => '\d+', 'songId' => '\d+'], methods: ['POST'])]
     public function saveSessionProfile(
         int $eventId,
@@ -165,6 +233,18 @@ final class KaraokeController extends AbstractController
         return $this->json(['ok' => true, 'profile' => $profile]);
     }
 
+    /**
+     * GET /events/{eventId}/karaoke/{songId}/profile/{profile} (name: app_event_karaoke_profile_data)
+     *
+     * Renvoie les événements d'accords du morceau filtrés pour le profil
+     * demandé (beginner|intermediate|expert).
+     *
+     * @param int                         $eventId  Identifiant de l'événement
+     * @param int                         $songId   Identifiant du morceau
+     * @param string                      $profile  Profil d'accords demandé
+     * @param EntityManagerInterface      $em       Entity manager Doctrine
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline (accords)
+     */
     #[Route('/events/{eventId}/karaoke/{songId}/profile/{profile}', name: 'app_event_karaoke_profile_data', requirements: ['eventId' => '\d+', 'songId' => '\d+', 'profile' => 'beginner|intermediate|expert'], methods: ['GET'])]
     public function sessionProfileData(
         int $eventId,
@@ -181,6 +261,19 @@ final class KaraokeController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /events/{eventId}/karaoke/{songId}/mix (name: app_event_karaoke_mix)
+     *
+     * Enregistre le mixage des stems de l'utilisateur pour le morceau de
+     * la session (payload JSON 'settings' nettoyé puis persisté) ; réservé
+     * au conducteur, jeton CSRF requis.
+     *
+     * @param int                       $eventId Identifiant de l'événement
+     * @param int                       $songId  Identifiant du morceau
+     * @param Request                   $request Requête HTTP (payload JSON settings + jeton CSRF)
+     * @param EntityManagerInterface    $em      Entity manager Doctrine (persist + flush)
+     * @param UserSongStemMixRepository $mixes   Repository des mixages de stems de l'utilisateur
+     */
     #[Route('/events/{eventId}/karaoke/{songId}/mix', name: 'app_event_karaoke_mix', requirements: ['eventId' => '\d+', 'songId' => '\d+'], methods: ['POST'])]
     public function saveSessionMix(
         int $eventId,
@@ -217,6 +310,18 @@ final class KaraokeController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /events/{eventId}/karaoke/{songId}/audio/{name} (name: app_event_karaoke_audio)
+     *
+     * Redirige vers le fichier audio de la piste demandée (stem) du morceau
+     * de la session ; 404 si la piste n'existe pas.
+     *
+     * @param int                     $eventId  Identifiant de l'événement
+     * @param int                     $songId   Identifiant du morceau
+     * @param string                  $name     Nom de la piste (stem)
+     * @param EntityManagerInterface  $em       Entity manager Doctrine
+     * @param SongStemPlaybackStorage $playback Stockage de lecture des stems (chemin du média)
+     */
     #[Route('/events/{eventId}/karaoke/{songId}/audio/{name}', name: 'app_event_karaoke_audio', requirements: ['eventId' => '\d+', 'songId' => '\d+'], methods: ['GET'])]
     public function sessionAudio(
         int $eventId,

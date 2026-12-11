@@ -24,6 +24,23 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * API interne pour le worker d'analyse « desktop » (préfixe /internal/analysis/desktop).
+ *
+ * Expose les endpoints JSON consommés par le worker local (application
+ * desktop) : handshake/heartbeat, file des commandes, file des jobs
+ * d'analyse (claim, contexte, progression, complétion, échec) pour les
+ * traitements stems, accords (chords) et paroles (lyrics).
+ * Toutes les routes sont protégées par AnalysisWorkerTokenGuard (jeton worker).
+ *
+ * Dépendances clés : AnalysisWorkerTokenGuard, AnalysisDesktopStateStore,
+ * AnalysisJobRepository, les services de jobs (SongChordJobService,
+ * SongStemJobService, SongLyricsJobService), les stockages de résultats
+ * (ChordTimelineStorage, SongStemStorage, LyricsTimelineStorage) et
+ * EntityManagerInterface.
+ *
+ * Routes principales : POST /hello, /heartbeat, /jobs/claim, /jobs/{id}/progress|complete|fail.
+ */
 #[Route('/internal/analysis/desktop')]
 final class AnalysisDesktopController extends AbstractController
 {
@@ -42,6 +59,15 @@ final class AnalysisDesktopController extends AbstractController
         private readonly EntityManagerInterface $em,
     ) {}
 
+    /**
+     * POST /internal/analysis/desktop/hello (name: internal_analysis_desktop_hello)
+     *
+     * Handshake du worker desktop : enregistre le heartbeat reçu et
+     * renvoie l'état courant du serveur plus les commandes en attente
+     * destinées au worker identifié.
+     *
+     * @param Request $request Requête HTTP (payload JSON du worker, protégée par jeton)
+     */
     #[Route('/hello', name: 'internal_analysis_desktop_hello', methods: ['POST'])]
     public function hello(Request $request): JsonResponse
     {
@@ -58,6 +84,15 @@ final class AnalysisDesktopController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/desktop/heartbeat (name: internal_analysis_desktop_heartbeat)
+     *
+     * Heartbeat périodique du worker desktop : met à jour son état,
+     * renouvelle le bail (lease) du job d'analyse éventuellement en cours
+     * et renvoie les commandes en attente.
+     *
+     * @param Request $request Requête HTTP (payload JSON incluant worker_id et éventuellement current_job)
+     */
     #[Route('/heartbeat', name: 'internal_analysis_desktop_heartbeat', methods: ['POST'])]
     public function heartbeat(Request $request): JsonResponse
     {
@@ -84,6 +119,14 @@ final class AnalysisDesktopController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/desktop/commands/{id}/ack (name: internal_analysis_desktop_command_ack)
+     *
+     * Acquittement d'une commande distribuée au worker desktop.
+     *
+     * @param string  $id      Identifiant de la commande acquittée
+     * @param Request $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/commands/{id}/ack', name: 'internal_analysis_desktop_command_ack', methods: ['POST'])]
     public function acknowledge(string $id, Request $request): JsonResponse
     {
@@ -93,6 +136,15 @@ final class AnalysisDesktopController extends AbstractController
         return $this->json(['ok' => true, 'id' => $id]);
     }
 
+    /**
+     * GET /internal/analysis/desktop/jobs/queue (name: internal_analysis_desktop_job_queue)
+     *
+     * Liste la file des jobs destinés au worker desktop (id, type,
+     * statut, progression, morceau associé) après récupération des jobs
+     * « running » devenus obsolètes (stale).
+     *
+     * @param Request $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/jobs/queue', name: 'internal_analysis_desktop_job_queue', methods: ['GET'])]
     public function queue(Request $request): JsonResponse
     {
@@ -117,6 +169,15 @@ final class AnalysisDesktopController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/desktop/jobs/claim (name: internal_analysis_desktop_job_claim)
+     *
+     * Réclame le prochain job disponible (cordes/accords, paroles puis
+     * stems) et renvoie son contexte complet (chemins des fichiers source,
+     * de progression et de résultat). Renvoie 204 si aucun job n'est disponible.
+     *
+     * @param Request $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/jobs/claim', name: 'internal_analysis_desktop_job_claim', methods: ['POST'])]
     public function claim(Request $request): Response
     {
@@ -131,6 +192,16 @@ final class AnalysisDesktopController extends AbstractController
         return $this->json($this->jobContext($job));
     }
 
+    /**
+     * GET /internal/analysis/desktop/jobs/{id}/context (name: internal_analysis_desktop_job_context)
+     *
+     * Renvoie le contexte d'exécution d'un job (types supportés : stems,
+     * accords, paroles) : chemins des fichiers et données de requête.
+     * 409 si le type de job n'est pas supporté.
+     *
+     * @param AnalysisJob $job     Job ciblé (paramètre de route converti par Doctrine)
+     * @param Request     $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/jobs/{id}/context', name: 'internal_analysis_desktop_job_context', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function context(AnalysisJob $job, Request $request): JsonResponse
     {
@@ -143,6 +214,15 @@ final class AnalysisDesktopController extends AbstractController
         return $this->json($this->jobContext($job));
     }
 
+    /**
+     * POST /internal/analysis/desktop/jobs/{id}/progress (name: internal_analysis_desktop_job_progress)
+     *
+     * Met à jour la progression (0..100) d'un job en cours d'exécution ;
+     * 409 si le job n'est pas en statut Running, 422 si la valeur est invalide.
+     *
+     * @param AnalysisJob $job     Job ciblé (paramètre de route)
+     * @param Request     $request Requête HTTP (payload JSON avec le champ progress)
+     */
     #[Route('/jobs/{id}/progress', name: 'internal_analysis_desktop_job_progress', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function progress(AnalysisJob $job, Request $request): JsonResponse
     {
@@ -172,6 +252,16 @@ final class AnalysisDesktopController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/desktop/jobs/{id}/complete (name: internal_analysis_desktop_job_complete)
+     *
+     * Termine un job selon son type : applique le résultat des paroles
+     * (mode extract ou align), des accords ou des stems au morceau, puis
+     * marque le job « completed ». En cas d'erreur, le job passe en « failed ».
+     *
+     * @param AnalysisJob $job     Job à terminer (paramètre de route)
+     * @param Request     $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/jobs/{id}/complete', name: 'internal_analysis_desktop_job_complete', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function complete(AnalysisJob $job, Request $request): JsonResponse
     {
@@ -260,6 +350,15 @@ final class AnalysisDesktopController extends AbstractController
         return $this->json(['job_id' => $job->getId(), 'status' => 'completed', 'progress' => 100]);
     }
 
+    /**
+     * POST /internal/analysis/desktop/jobs/{id}/fail (name: internal_analysis_desktop_job_fail)
+     *
+     * Marque un job comme « failed » avec le code d'erreur fourni par le
+     * worker dans le payload JSON.
+     *
+     * @param AnalysisJob $job     Job à faire échouer (paramètre de route)
+     * @param Request     $request Requête HTTP (payload JSON avec le champ error)
+     */
     #[Route('/jobs/{id}/fail', name: 'internal_analysis_desktop_job_fail', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function fail(AnalysisJob $job, Request $request): JsonResponse
     {

@@ -23,8 +23,42 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Import d'un nouveau morceau (audio + métadonnées).
+ *
+ * Formulaire d'import réservé aux éditeurs et admins (ROLE_EDITOR/ADMIN) :
+ * création du morceau avec détection de doublon (sha256 exact ou
+ * titre/artiste proche, avec confirmation requise), stockage du fichier
+ * audio et de la pochette, puis redirection vers l'espace de travail.
+ * Permet aussi de réimporter l'audio d'un morceau existant en invalidant
+ * ses analyses (stems, accords, timeline).
+ *
+ * Dépendances clés : SongImportStorage, SongStemStorage, ChordTimelineStorage,
+ * SongRepository, SongTimelineEventRepository, SongAccessPolicy,
+ * UserRepository, EntityManagerInterface, LoggerInterface.
+ *
+ * Routes principales : GET|POST /import (app_song_import),
+ * POST /song/{id}/reimport (app_song_reimport).
+ */
 final class SongImportController extends AbstractController
 {
+    /**
+     * GET|POST /import (name: app_song_import)
+     *
+     * GET : affiche le formulaire d'import (éditeurs actifs pour les admins).
+     * POST : crée le morceau à partir des métadonnées et du fichier audio
+     * (jeton CSRF requis), avec détection de doublon exigeant une
+     * confirmation explicite, puis le persiste et redirige vers son espace
+     * de travail.
+     *
+     * @param Request                $request     Requête HTTP (formulaire + fichiers audio/cover + jeton CSRF)
+     * @param UserRepository         $users       Repository des utilisateurs (éditeur choisi par l'admin)
+     * @param SongImportStorage      $storage     Stockage des fichiers importés (audio, pochette)
+     * @param SongRepository         $songs       Repository des morceaux (détection de doublons)
+     * @param EntityManagerInterface $em          Entity manager Doctrine (persist + flush)
+     * @param LoggerInterface        $logger      Logger (erreurs d'import)
+     * @param string                 $environment Environnement kernel (détail des erreurs en dev)
+     */
     #[Route('/import', name: 'app_song_import', methods: ['GET', 'POST'])]
     public function import(
         Request $request,
@@ -157,6 +191,22 @@ final class SongImportController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/reimport (name: app_song_reimport)
+     *
+     * Réimporte le fichier audio d'un morceau existant (éditeur requis, jeton
+     * CSRF) : supprime les stems, les accords et la timeline, stocke le
+     * nouveau fichier et remet le morceau à l'état 'imported'.
+     *
+     * @param Song                        $song       Morceau concerné (paramètre de route converti par Doctrine)
+     * @param Request                     $request    Requête HTTP (fichier audio + jeton CSRF)
+     * @param SongImportStorage           $storage    Stockage des imports (nouveau fichier audio)
+     * @param SongStemStorage             $stems      Stockage des stems (suppression)
+     * @param ChordTimelineStorage        $chords     Stockage des accords (suppression)
+     * @param SongTimelineEventRepository $timeline   Repository de la timeline (suppression)
+     * @param SongAccessPolicy            $songAccess Politique d'accès au morceau
+     * @param EntityManagerInterface      $em         Entity manager Doctrine (flush)
+     */
     #[Route('/song/{id}/reimport', name: 'app_song_reimport', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function reimport(
         Song $song,

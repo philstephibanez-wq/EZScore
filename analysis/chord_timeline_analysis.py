@@ -1,4 +1,27 @@
 #!/usr/bin/env python3
+"""Timeline d'accords EZScore (moteur lv-chordia HQ + projection métrique).
+
+Rôle : produire la timeline d'accords complète — tempo, métrique, phase du
+premier temps, tonalité et accords projetés sur la grille musicale — pour les
+trois profils (beginner, intermediate, expert). Aucun fallback chroma
+silencieux : le moteur d'accords haute qualité ``lv-chordia`` est obligatoire.
+
+Pipeline :
+    1. load           : mix harmonique (stems ou original) + stem batterie + basse ;
+    2. beats          : détection tempo/beats (librosa) puis extension à t=0 ;
+    3. chords_hq      : reconnaissance d'accords continue via lv-chordia ;
+    4. metric_phase   : signature (r35.2) + calage du vrai premier temps ;
+    5. key            : tonalité depuis les accords HQ + chroma ;
+    6. profiles       : projection des accords sur les beats pour 3 niveaux ;
+    7. timeline       : beats + diagnostics de projection métrique.
+
+Entrées : --audio (original), --stem (répété), --drums, --time-signature,
+--filter-noise, --progress-file, --output.
+Sortie : JSON (--output ou stdout) avec beats, profils d'accords, métrique,
+tonalité, candidats de phase et diagnostics.
+Modèles : lv-chordia 1.1.0 (accords HQ), librosa (beats, chroma, onset),
+meter_detection_r35_2 (métrique).
+"""
 from __future__ import annotations
 
 import argparse, importlib.util, json, time
@@ -33,6 +56,12 @@ EXPERT={
 PROFILES=("beginner","intermediate","expert")
 
 def write_json(path,payload):
+    """Écrit un JSON UTF-8 de façon atomique (temporaire ``.tmp`` + replace).
+
+    Args:
+        path: chemin cible ; aucun effet si falsy.
+        payload: objet sérialisable en JSON.
+    """
     if not path:return
     p=Path(path);p.parent.mkdir(parents=True,exist_ok=True)
     tmp=p.with_suffix(p.suffix+".tmp")
@@ -40,13 +69,38 @@ def write_json(path,payload):
     tmp.replace(p)
 
 def prog(path,pct,stage,msg):
+    """Publie la progression (pourcent, stage, message, timestamp) en JSON.
+
+    Args:
+        path: fichier de progrès ; aucun effet si falsy.
+        pct: pourcentage 0-100 (borné).
+        stage: nom de l'étape.
+        msg: message lisible.
+    """
     write_json(path,{"percent":int(max(0,min(100,pct))),"stage":stage,"message":msg,"updated_at":time.time()})
 
 def cosine(a,b):
+    """Similarité cosinus entre deux vecteurs, avec protection contre le vecteur nul.
+
+    Args:
+        a: premier vecteur.
+        b: second vecteur.
+
+    Returns:
+        float: cosinus dans [-1, 1] ; 0.0 si l'un des vecteurs est nul.
+    """
     d=float(np.linalg.norm(a)*np.linalg.norm(b))
     return 0.0 if d<=1e-12 else float(np.dot(a,b)/d)
 
 def detect_key(chroma_mean):
+    """Estime la tonalité globale par corrélation cosinus avec les profils Krumhansl.
+
+    Args:
+        chroma_mean: chroma moyen sur 12 classes de hauteur.
+
+    Returns:
+        tuple: (nom de tonalité ex. ``"Am"``, (root, mode)) ; (None, None) si chroma nul.
+    """
     if float(np.sum(chroma_mean))<=1e-9:return None,None
     x=chroma_mean/max(float(np.linalg.norm(chroma_mean)),1e-9)
     best=(None,None,-1e9)
@@ -65,6 +119,14 @@ MAJOR_KEY_TRIADS={0:"major",2:"minor",4:"minor",5:"major",7:"major",9:"minor",11
 MINOR_KEY_TRIADS={0:"minor",2:"dim",3:"major",5:"minor",7:"major",8:"major",10:"major"}
 
 def parse_harmonic_chord(label):
+    """Parse un label d'accord (ex. ``"C:maj7"``, ``"Am7/G"``) en (classe de hauteur, qualité, dominante).
+
+    Args:
+        label: label brut d'accord (``"."``/``"N"``/vide = aucun accord).
+
+    Returns:
+        tuple: (pc racine 0-11, qualité, booléen dominante) ou None si non parsable.
+    """
     text=str(label or ".").strip()
     if not text or text in {".","N"}:return None
     text=text.split("/",1)[0].strip()
@@ -91,6 +153,16 @@ def parse_harmonic_chord(label):
     return NOTE_TO_PC[root_name],quality,dominant
 
 def chroma_key_score(chroma_mean,root,mode):
+    """Score de compatibilité chroma/tonalité (corrélation avec le profil de mode décalé).
+
+    Args:
+        chroma_mean: chroma moyen 12 classes.
+        root: racine candidate (0-11).
+        mode: ``"major"`` ou ``"minor"``.
+
+    Returns:
+        float: similarité cosinus dans [-1, 1] ; 0.0 si chroma nul.
+    """
     if chroma_mean is None or float(np.sum(chroma_mean))<=1e-9:return 0.0
     x=np.asarray(chroma_mean,dtype=float)
     x=x/max(float(np.linalg.norm(x)),1e-9)
@@ -98,6 +170,20 @@ def chroma_key_score(chroma_mean,root,mode):
     return cosine(x,profile)
 
 def key_score_from_segments(segments,root,mode,chroma_mean=None):
+    """Score une tonalité candidate à partir des segments d'accords HQ pondérés par durée.
+
+    Composantes : adéquation degré/qualité, bonus tonique et dominante, bonus
+    sur le dernier accord, + 0.18 * score chroma.
+
+    Args:
+        segments: segments d'accords (champs ``chord``, ``start``, ``end``).
+        root: racine candidate (0-11).
+        mode: ``"major"`` ou ``"minor"``.
+        chroma_mean: chroma moyen optionnel (tie-break).
+
+    Returns:
+        float: score de la tonalité ; None si aucun segment exploitable.
+    """
     degree_map=MAJOR_KEY_TRIADS if mode=="major" else MINOR_KEY_TRIADS
     total=0.0
     weighted=0.0
@@ -158,6 +244,15 @@ def key_score_from_segments(segments,root,mode,chroma_mean=None):
     return float(score)
 
 def detect_key_from_segments(segments,chroma_mean=None):
+    """Détecte la tonalité parmi les 24 candidats (12 racines x majeur/mineur).
+
+    Args:
+        segments: segments d'accords HQ.
+        chroma_mean: chroma moyen (tie-break et repli si aucun segment parsable).
+
+    Returns:
+        tuple: (nom de tonalité, (root, mode), confiance, méthode utilisée).
+    """
     ranked=[]
     for root in range(12):
         for mode in ("major","minor"):
@@ -177,17 +272,43 @@ def detect_key_from_segments(segments,chroma_mean=None):
     return key,(root,mode),float(confidence),"lv-chordia-duration+chroma-tiebreak"
 
 def diatonic_roots(info):
+    """Retourne les classes de hauteur diatoniques de la tonalité.
+
+    Args:
+        info: paire (root, mode) ou None.
+
+    Returns:
+        set[int]: degrés diatoniques (7 notes) modulo 12.
+    """
     if info is None:return set()
     root,mode=info
     ints=[0,2,4,5,7,9,11] if mode=="major" else [0,2,3,5,7,8,10]
     return {(root+i)%12 for i in ints}
 
 def template(root,intervals):
+    """Construit le gabarit chromatique normalisé d'un accord (racine + intervalles).
+
+    Args:
+        root: classe de hauteur de la racine (0-11).
+        intervals: intervalles en demi-tons (ex. [0, 4, 7]).
+
+    Returns:
+        np.ndarray: vecteur 12-D normalisé (racine 1.35, autres notes 1.0, reste 0.04).
+    """
     v=np.full(12,.04,float);v[root]=1.35
     for i in intervals:v[(root+i)%12]=1.0
     return v/max(float(np.linalg.norm(v)),1e-9)
 
 def candidates(level):
+    """Construit le dictionnaire de candidats d'accords pour un niveau de profil.
+
+    Args:
+        level: ``"beginner"`` (triades), ``"intermediate"`` (+7, min7, sus, dim),
+            ``"expert"`` (+maj7, aug, 6, min6, add9).
+
+    Returns:
+        list[dict]: candidats (root, quality, label, template, pénalité de complexité).
+    """
     q=dict(TRIADS)
     if level in ("intermediate","expert"):q.update(MID)
     if level=="expert":q.update(EXPERT)
@@ -201,10 +322,27 @@ def candidates(level):
     return out
 
 def numerator(sig):
+    """Extrait le numérateur d'une signature (ex. ``"6/8"`` -> 6), 4 par défaut.
+
+    Args:
+        sig: signature textuelle (ex. ``"4/4"``).
+
+    Returns:
+        int: nombre de temps par mesure (au moins 1).
+    """
     try:return max(1,int(sig.split("/",1)[0]))
     except:return 4
 
 def detect_signature(onset,beat_frames):
+    """Estime la signature (3/4, 4/4, 6/8) par contraste d'accentuation sur les beats.
+
+    Args:
+        onset: enveloppe d'onset du signal rythmique.
+        beat_frames: frames des beats.
+
+    Returns:
+        str: signature retenue ; ``"4/4"`` par défaut ou si marge < 0.10.
+    """
     if len(beat_frames)<12:return "4/4"
     s=onset[np.clip(beat_frames,0,len(onset)-1)]
     s=(s-np.mean(s))/(np.std(s)+1e-9)
@@ -219,6 +357,16 @@ def detect_signature(onset,beat_frames):
     return "4/4" if len(ordered)>1 and ordered[0][1]-ordered[1][1]<.10 else ordered[0][0]
 
 def detect_downbeat_phase(onset,beat_frames,bpm):
+    """Estime la phase préliminaire du premier temps fort dans la mesure.
+
+    Args:
+        onset: enveloppe d'onset du signal rythmique.
+        beat_frames: frames des beats.
+        bpm: nombre de temps par mesure.
+
+    Returns:
+        tuple[int, float]: (phase 0-based, confiance) ; (0, 0.0) si marge < 0.12.
+    """
     if bpm<=1 or len(beat_frames)<bpm*3:return 0,0.0
     s=onset[np.clip(beat_frames,0,len(onset)-1)]
     s=(s-np.mean(s))/(np.std(s)+1e-9)
@@ -242,6 +390,16 @@ def position(i,phase,bpm):
     return relative//bpm,relative%bpm
 
 def suppress_crowd_noise(y,sr,hop=512):
+    """Atténue le bruit de foule : HPSS + masque spectral flatness/onset, puis mix 0.82/0.18.
+
+    Args:
+        y: signal d'entrée (ou None).
+        sr: fréquence d'échantillonnage.
+        hop: hop_length des descripteurs.
+
+    Returns:
+        tuple: (signal nettoyé normalisé, masque appliqué) ; (y, None) si signal trop court.
+    """
     if y is None or len(y)<hop*4:return y,None
     harmonic,_=librosa.effects.hpss(y)
     flat=librosa.feature.spectral_flatness(y=y,hop_length=hop)[0]
@@ -259,6 +417,13 @@ def suppress_crowd_noise(y,sr,hop=512):
 
 def extend_beats_to_zero(beat_times,duration,tempo):
     """Preserve detected beats but guarantee that the prompter exists from MP3 t=0."""
+    # Args:
+    #     beat_times: temps des beats détectés (secondes).
+    #     duration: durée totale du morceau (secondes).
+    #     tempo: tempo estimé (BPM) pour le pas de repli.
+    # Returns:
+    #     tuple[np.ndarray, int]: nouvelle grille de beats incluant t=0 et nombre
+    #     de beats ajoutés en tête (pré-roll / mesure -1).
     bt=np.asarray(beat_times,dtype=float)
     if bt.size==0:
         step=60.0/tempo if tempo>20 else .5
@@ -277,6 +442,18 @@ def extend_beats_to_zero(beat_times,duration,tempo):
     return np.concatenate([prepend,bt]),len(prepend)
 
 def load_mix(paths,sr=11025):
+    """Charge et mixe (moyenne) plusieurs sources harmoniques en mono, normalisé.
+
+    Args:
+        paths: chemins audio (les fichiers absents sont ignorés).
+        sr: fréquence d'échantillonnage cible.
+
+    Returns:
+        tuple[np.ndarray, int]: (mix normalisé, sr).
+
+    Raises:
+        RuntimeError: si aucune source utilisable.
+    """
     signals=[];target=0
     for path in paths:
         if not path or not Path(path).is_file():continue
@@ -293,12 +470,25 @@ CHORD_ENGINE="lv-chordia"
 CHORD_DICTIONARY="submission"
 
 def quality_chord_engine_available():
+    """Indique si le moteur d'accords HQ ``lv_chordia`` est importable.
+
+    Returns:
+        bool: True si le package est installé.
+    """
     try:
         return importlib.util.find_spec("lv_chordia") is not None
     except Exception:
         return False
 
 def ezscore_chord_label(raw):
+    """Convertit un label lv-chordia (``Root:quality``) en notation EZScore (``Rootm7``...).
+
+    Args:
+        raw: label brut lv-chordia (``"N"`` -> ``"."``), avec basse ``/`` préservée.
+
+    Returns:
+        str: label normalisé EZScore.
+    """
     label=str(raw or "N").strip()
     if not label or label=="N":return "."
     bass=""
@@ -318,6 +508,17 @@ def ezscore_chord_label(raw):
     return f"{root}{quality_map.get(quality,quality)}{bass}"
 
 def analyze_chords_absolute(audio_path):
+    """Reconnaissance d'accords continue haute qualité via lv-chordia (dictionnaire ``submission``).
+
+    Args:
+        audio_path: chemin de l'audio original (contrat historique, sans device).
+
+    Returns:
+        list[dict]: segments (start, end, chord, raw_chord) en secondes.
+
+    Raises:
+        RuntimeError: si lv-chordia est absent ou ne retourne aucun segment exploitable.
+    """
     if not quality_chord_engine_available():
         raise RuntimeError(
             "Moteur d'accords haute qualité absent : installez `lv-chordia==1.1.0`. "
@@ -349,6 +550,17 @@ def analyze_chords_absolute(audio_path):
     return segments
 
 def chord_for_interval(segments,start,end):
+    """Retourne l'accord du segment chevauchant le plus l'intervalle [start, end].
+
+    Args:
+        segments: segments d'accords (start, end, chord).
+        start: début de l'intervalle (secondes).
+        end: fin de l'intervalle (secondes).
+
+    Returns:
+        tuple[str, float]: (label d'accord, ratio de chevauchement dans [0, 1]) ;
+        (``"."``, 0.0) si aucun segment.
+    """
     t0=float(start);t1=max(t0+1e-6,float(end))
     best=None;best_overlap=0.0
     for segment in segments or []:
@@ -371,6 +583,16 @@ def chord_for_interval(segments,start,end):
     return str(best.get("chord",".") or "."),float(max(0.0,min(1.0,ratio)))
 
 def simplify_chord(label,level):
+    """Simplifie un label d'accord selon le niveau du profil.
+
+    Args:
+        label: label d'accord (basse ``/`` préservée).
+        level: ``"beginner"`` (majeur/mineur), ``"intermediate"`` (7, m7, sus, dim),
+            ``"expert"`` (label inchangé).
+
+    Returns:
+        str: label simplifié ; ``"."`` si vide/``N``.
+    """
     text=str(label or ".").strip()
     if not text or text in {"N","."}:return "."
     bass=""
@@ -391,6 +613,17 @@ def simplify_chord(label,level):
     return root
 
 def metric_projection_diagnostics(segments,beat_times,bpm,phase):
+    """Diagnostics de projection métrique : chaque transition d'accord ramenée au beat/mesure le plus proche.
+
+    Args:
+        segments: segments d'accords HQ.
+        beat_times: temps des beats (secondes).
+        bpm: nombre de temps par mesure.
+        phase: phase du premier temps fort.
+
+    Returns:
+        dict: ``{"raw_transitions": [...]}`` avec positions beat/mesure (ms et index).
+    """
     bt=np.asarray(beat_times,dtype=float)
     if bt.size==0:
         return {"raw_transitions":[]}
@@ -422,11 +655,28 @@ def metric_projection_diagnostics(segments,beat_times,bpm,phase):
     return {"raw_transitions":rows}
 
 def _metric_z(values):
+    """Normalise un descripteur (z-score) avec protection contre l'écart-type nul.
+
+    Args:
+        values: signal 1-D.
+
+    Returns:
+        np.ndarray: signal normalisé ; inchangé si vide.
+    """
     x=np.asarray(values,dtype=float)
     if x.size==0:return x
     return (x-np.mean(x))/(np.std(x)+1e-9)
 
 def _compound_signature_model(signature,bpm):
+    """Modèle de référence pour une signature (compound 6/8, 9/8, 12/8 ou simple n/4).
+
+    Args:
+        signature: signature textuelle (ex. ``"6/8"``).
+        bpm: nombre de temps par mesure (utilisé pour les signatures simples).
+
+    Returns:
+        dict: modèle (compound, subdivisions, group, pulses, reference n/4).
+    """
     sig=str(signature or "").strip()
     if sig=="6/8":
         return {"compound":True,"subdivisions":6,"group":3,"pulses":2,"reference":"2/4"}
@@ -443,6 +693,16 @@ def _compound_signature_model(signature,bpm):
     }
 
 def _transition_evidence(segments,beat_times,tolerance):
+    """Liste les transitions d'accords avec leur beat le plus proche et une proximité gaussienne.
+
+    Args:
+        segments: segments d'accords HQ.
+        beat_times: temps des beats (secondes).
+        tolerance: échelle de la gaussienne de proximité (secondes).
+
+    Returns:
+        list[tuple[int, float]]: (index du beat le plus proche, closeness dans [0, 1]).
+    """
     bt=np.asarray(beat_times,dtype=float)
     out=[]
     previous=None
@@ -462,6 +722,15 @@ def _transition_evidence(segments,beat_times,tolerance):
     return out
 
 def _phase_mean(feature,indices):
+    """Moyenne d'un descripteur z-scoré sur un sous-ensemble d'indices de beats.
+
+    Args:
+        feature: descripteur aligné sur les beats.
+        indices: indices de beats à moyenner.
+
+    Returns:
+        float: moyenne (0.0 si vide ou hors limites).
+    """
     x=np.asarray(feature,dtype=float)
     idx=np.asarray(indices,dtype=int)
     if x.size==0 or idx.size==0:return 0.0
@@ -474,6 +743,20 @@ def select_musical_downbeat_phase(onset,beat_times,segments,bpm,sr,hop,bass_y=No
     Compound signatures are solved in two independent stages:
       A) find the ternary grouping offset (which eighth-note begins each dotted beat),
       B) run the equivalent n/4 bar-phase choice on those dotted beats only.
+
+    Args:
+        onset: enveloppe d'onset du signal rythmique.
+        beat_times: temps des beats (secondes).
+        segments: segments d'accords HQ (évidence de transition).
+        bpm: nombre de temps par mesure.
+        sr: fréquence d'échantillonnage.
+        hop: hop_length des descripteurs.
+        bass_y: stem basse optionnel.
+        prior_phase: phase préliminaire (repli si signal trop court).
+        signature: signature retenue (compound ou simple).
+
+    Returns:
+        tuple: (phase gagnante, confiance, candidats de groupage, candidats de barre).
     """
     bt=np.asarray(beat_times,dtype=float)
     model=_compound_signature_model(signature,bpm)
@@ -625,6 +908,19 @@ def select_musical_downbeat_phase(onset,beat_times,segments,bpm,sr,hop,bass_y=No
     return winner,confidence,[],rows
 
 def project_profile(level,segments,beat_times,bpm,phase,tempo):
+    """Projette les accords HQ sur la grille de beats pour un profil donné.
+
+    Args:
+        level: ``"beginner"``, ``"intermediate"`` ou ``"expert"``.
+        segments: segments d'accords HQ.
+        beat_times: temps des beats (secondes).
+        bpm: nombre de temps par mesure.
+        phase: phase du premier temps fort.
+        tempo: tempo (BPM) pour le pas de repli du dernier beat.
+
+    Returns:
+        list[dict]: accords projetés (start_ms, mesure, temps, label simplifié, confiance).
+    """
     chords=[];previous=None
     fallback_step=60.0/tempo if tempo>20 else .5
     for i,start in enumerate(beat_times):
@@ -644,9 +940,32 @@ def project_profile(level,segments,beat_times,bpm,phase,tempo):
         previous=label
     return chords
 def decode_profile(*args,**kwargs):
+    """Décodeur chroma historique désactivé : lv-chordia HQ est obligatoire.
+
+    Raises:
+        RuntimeError: toujours.
+    """
     raise RuntimeError("Legacy chroma chord decoder disabled: lv-chordia HQ is mandatory.")
 
 def analyse(source,stems,drums,requested_signature,progress_file=None,filter_noise=False):
+    """Pipeline complet d'analyse harmonique et métrique d'un morceau.
+
+    Args:
+        source: chemin de l'audio original.
+        stems: chemins des stems harmoniques (batterie/basse détectés par nom).
+        drums: chemin du stem batterie (optionnel).
+        requested_signature: ``"auto"`` (détection r35.2) ou signature forcée.
+        progress_file: fichier de progrès JSON optionnel.
+        filter_noise: active la suppression de bruit de foule (HPSS + masque).
+
+    Returns:
+        dict: résultat complet (tempo, métrique, phase, tonalité, beats,
+        profils d'accords x3, diagnostics de projection).
+
+    Raises:
+        RuntimeError: si lv-chordia est absent ou sans segment exploitable.
+    """
+    # Phase load : mix harmonique, batterie, filtre de bruit optionnel.
     prog(progress_file,5,"load","Chargement des sources audio")
     harmonic=[p for p in stems if p and Path(p).is_file()]
     if harmonic:
@@ -662,6 +981,7 @@ def analyse(source,stems,drums,requested_signature,progress_file=None,filter_noi
     else:
         yr=yh;rhythm_source=harmonic_source
 
+    # Phase beats : tempo + grille de beats, étendue jusqu'à t=0.
     prog(progress_file,18,"beats","Détection des beats")
     hop=512
     onset=librosa.onset.onset_strength(y=yr,sr=sr,hop_length=hop)
@@ -700,14 +1020,17 @@ def analyse(source,stems,drums,requested_signature,progress_file=None,filter_noi
     if prepended_count:
         phase=(phase+prepended_count)%max(1,bpm)
 
+    # Phase key_features : chroma CQT moyen pour le tie-break de tonalité.
     prog(progress_file,30,"key_features","Préparation du signal de tonalité")
     chroma=librosa.feature.chroma_cqt(y=yh,sr=sr,hop_length=hop)
     chroma=np.maximum(chroma,0.0)
     chroma_mean=np.mean(chroma,axis=1)
 
+    # Phase chords_hq : segments d'accords continus via lv-chordia (obligatoire).
     prog(progress_file,42,"chords_hq","Reconnaissance harmonique continue lv-chordia")
     segments=analyze_chords_absolute(Path(source))
 
+    # Phase metric_phase : calage du vrai premier temps (compound -> n/4).
     prog(progress_file,50,"metric_phase","Calage du vrai premier temps")
     preliminary_phase=int(phase)
     phase,phase_confidence,compound_group_candidates,bar_phase_candidates=select_musical_downbeat_phase(
@@ -717,6 +1040,7 @@ def analyse(source,stems,drums,requested_signature,progress_file=None,filter_noi
         signature=signature,
     )
 
+    # Phase key : tonalité depuis les accords HQ + chroma.
     prog(progress_file,52,"key","Estimation de la tonalité depuis les accords HQ")
     key,_,key_confidence,key_method=detect_key_from_segments(segments,chroma_mean)
 
@@ -727,6 +1051,7 @@ def analyse(source,stems,drums,requested_signature,progress_file=None,filter_noi
     prog(progress_file,78,"expert","Projection du profil Expert")
     expert=project_profile("expert",segments,beat_times,bpm,phase,tempo)
 
+    # Phase timeline : beats métriques + diagnostics de projection.
     prog(progress_file,88,"timeline","Construction de la timeline commune")
     diagnostics=metric_projection_diagnostics(segments,beat_times,bpm,phase)
     beats=[]
@@ -775,6 +1100,11 @@ def analyse(source,stems,drums,requested_signature,progress_file=None,filter_noi
     }
 
 def main():
+    """CLI : analyse un morceau et écrit les trois profils harmoniques en JSON.
+
+    Returns:
+        int: 0 en cas de succès, 1 en cas d'erreur (JSON ``ok=False`` sur stdout).
+    """
     p=argparse.ArgumentParser()
     p.add_argument("--audio",required=True)
     p.add_argument("--stem",action="append",default=[])

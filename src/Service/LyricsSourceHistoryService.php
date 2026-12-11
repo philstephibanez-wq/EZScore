@@ -9,16 +9,38 @@ use App\Domain\Song\Song;
 use App\Domain\User\User;
 use Doctrine\ORM\EntityManagerInterface;
 
+/**
+ * Historique des versions du texte source des paroles d'un morceau
+ * (LyricsSourceRevision) : sauvegarde, archivage, restauration et suppression,
+ * avec normalisation du contenu (fins de ligne) et des métadonnées.
+ *
+ * Dépendances clés : LyricsSourceRevisionRepository, EntityManagerInterface.
+ */
 final class LyricsSourceHistoryService
 {
     public const SOURCES = ['manual', 'lyrics_ovh', 'whisper', 'other', 'restore', 'legacy'];
 
+    /**
+     * @param LyricsSourceRevisionRepository $revisions Dépôt des révisions.
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     */
     public function __construct(
         private readonly LyricsSourceRevisionRepository $revisions,
         private readonly EntityManagerInterface $em,
     ) {
     }
 
+    /**
+     * Enregistre une version du texte source des paroles (réutilise la dernière
+     * révision si le contenu est identique) et met à jour le morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @param string $content Nouveau texte des paroles.
+     * @param User $user Auteur de la modification.
+     * @param string $sourceType Source du texte (manual, lyrics_ovh, whisper, ...).
+     * @param string|null $comment Commentaire facultatif.
+     * @return LyricsSourceRevision
+     */
     public function saveVersion(
         Song $song,
         string $content,
@@ -50,6 +72,15 @@ final class LyricsSourceHistoryService
         return $revision;
     }
 
+    /**
+     * Archive le texte courant des paroles s'il diffère de la dernière révision.
+     *
+     * @param Song $song Morceau concerné.
+     * @param User $user Auteur de l'archivage.
+     * @param string $sourceType Source du texte.
+     * @param string|null $comment Commentaire facultatif.
+     * @return LyricsSourceRevision|null Null si le texte est vide ou déjà archivé.
+     */
     public function archiveCurrentIfChanged(
         Song $song,
         User $user,
@@ -79,6 +110,15 @@ final class LyricsSourceHistoryService
         return $revision;
     }
 
+    /**
+     * Restaure une révision comme texte courant des paroles du morceau.
+     *
+     * @param Song $song Morceau concerné.
+     * @param LyricsSourceRevision $target Révision à restaurer.
+     * @param User $user Utilisateur (non utilisé, conservé pour cohérence).
+     * @return LyricsSourceRevision
+     * @throws \InvalidArgumentException Si la révision n'appartient pas au morceau.
+     */
     public function restore(Song $song, LyricsSourceRevision $target, User $user): LyricsSourceRevision
     {
         if ($target->getSong()->getId() !== $song->getId()) {
@@ -92,6 +132,15 @@ final class LyricsSourceHistoryService
         return $target;
     }
 
+    /**
+     * Supprime une révision de l'historique.
+     *
+     * @param Song $song Morceau concerné.
+     * @param LyricsSourceRevision $revision Révision à supprimer.
+     * @return void
+     * @throws \InvalidArgumentException Si la révision n'appartient pas au morceau.
+     * @throws \LogicException Si la révision est la révision courante (current_revision).
+     */
     public function delete(Song $song, LyricsSourceRevision $revision): void
     {
         if ($revision->getSong()->getId() !== $song->getId()) {

@@ -11,6 +11,12 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'user_groups')]
+/**
+ * Groupe d'utilisateurs pouvant partager des playlists.
+ *
+ * Table associée : user_groups.
+ * Relations : OneToMany memberships (GroupMember, mappedBy group) et playlistLinks (PlaylistGroup, mappedBy group), toutes deux en orphanRemoval.
+ */
 class UserGroup
 {
     #[ORM\Id]
@@ -29,10 +35,12 @@ class UserGroup
 
     /** @var Collection<int, GroupMember> */
     #[ORM\OneToMany(mappedBy: 'group', targetEntity: GroupMember::class, orphanRemoval: true)]
+/** Membres du groupe (OneToMany, mappedBy group, orphanRemoval). Collection<int, GroupMember>. */
     private Collection $memberships;
 
     /** @var Collection<int, PlaylistGroup> */
     #[ORM\OneToMany(mappedBy: 'group', targetEntity: PlaylistGroup::class, orphanRemoval: true)]
+/** Liens vers les playlists partagées avec le groupe (OneToMany, mappedBy group, orphanRemoval). Collection<int, PlaylistGroup>. */
     private Collection $playlistLinks;
 
     public function __construct()
@@ -53,6 +61,10 @@ class UserGroup
     /** @return Collection<int, PlaylistGroup> */
     public function getPlaylistLinks(): Collection { return $this->playlistLinks; }
     /** @return list<Playlist> */
+    /**
+     * Retourne la liste des playlists associées au groupe.
+     * @return list<Playlist>
+     */
     public function getPlaylists(): array
     {
         return array_values(array_map(

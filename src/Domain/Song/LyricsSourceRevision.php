@@ -9,6 +9,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: LyricsSourceRevisionRepository::class)]
 #[ORM\Table(name: 'lyrics_source_revisions')]
 #[ORM\Index(name: 'IDX_LYRICS_REVISION_SONG_CREATED', columns: ['song_id', 'created_at'])]
+/**
+ * Révision historisée d'une source de paroles pour un morceau.
+ *
+ * Table associée : lyrics_source_revisions (index song_id + created_at).
+ * Relations : ManyToOne vers Song (CASCADE) et vers l'utilisateur créateur (SET NULL).
+ */
 class LyricsSourceRevision
 {
     #[ORM\Id]
@@ -18,6 +24,7 @@ class LyricsSourceRevision
 
     #[ORM\ManyToOne(targetEntity: Song::class)]
     #[ORM\JoinColumn(name: 'song_id', nullable: false, onDelete: 'CASCADE')]
+/** Morceau dont la source de paroles est révisée (song_id, CASCADE). */
     private Song $song;
 
     #[ORM\ManyToOne(targetEntity: User::class)]
@@ -59,6 +66,7 @@ class LyricsSourceRevision
     public function getComment(): ?string { return $this->comment; }
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
 
+    /** Met à jour le type de source, le commentaire (tronqué à 1000 caractères) et l'auteur. */
     public function updateMetadata(string $sourceType, ?string $comment, ?User $createdBy): self
     {
         $this->sourceType = $sourceType;

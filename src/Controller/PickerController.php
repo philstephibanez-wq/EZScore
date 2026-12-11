@@ -24,11 +24,40 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Sélecteurs AJAX génériques (préfixe /picker).
+ *
+ * Renvoie en JSON, paginés (25/page) et filtrables par texte, les listes
+ * d'utilisateurs, de morceaux et de playlists utilisables dans les
+ * formulaires (membres d'un groupe, invités d'une playlist, morceaux
+ * d'une playlist, playlists d'un groupe), avec un paramètre 'membership'
+ * (in/out) pour exclure les éléments déjà sélectionnés. Les droits sont
+ * vérifiés par ACL (GROUP_MANAGE_MEMBERS, PLAYLIST_INVITE, PLAYLIST_EDIT,
+ * GROUP_MANAGE_PLAYLISTS).
+ *
+ * Dépendances clés : UserRepository, SongRepository, EntityManagerInterface,
+ * TranslatorInterface.
+ *
+ * Routes principales : GET /picker/users, /picker/songs, /picker/playlists.
+ */
 #[Route('/picker')]
 final class PickerController extends AbstractController
 {
     private const PAGE_SIZE = 25;
 
+    /**
+     * GET /picker/users (name: app_picker_users)
+     *
+     * Liste paginée des utilisateurs filtrables (texte, rôle, actif) pour
+     * un groupe (group_id, droit GROUP_MANAGE_MEMBERS) ou une playlist
+     * (playlist_id, droit PLAYLIST_INVITE) ; 'membership=in' limite aux
+     * membres/invités déjà sélectionnés.
+     *
+     * @param Request                $request    Requête HTTP (group_id ou playlist_id, q, role, state, membership, page)
+     * @param UserRepository         $users      Repository des utilisateurs
+     * @param EntityManagerInterface $em         Entity manager Doctrine (groupes, invitations)
+     * @param TranslatorInterface    $translator Traducteur des libellés de filtres
+     */
     #[Route('/users', name: 'app_picker_users', methods: ['GET'])]
     public function users(
         Request $request,
@@ -129,6 +158,19 @@ final class PickerController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /picker/songs (name: app_picker_songs)
+     *
+     * Liste paginée des morceaux filtrables (texte, statut) pouvant être
+     * ajoutés à une playlist (playlist_id, droit PLAYLIST_EDIT) ; pour les
+     * non-admins, seuls les morceaux publiés ou ceux de l'éditeur connecté
+     * sont proposés.
+     *
+     * @param Request                $request    Requête HTTP (playlist_id, q, status, membership, page)
+     * @param SongRepository         $songs      Repository des morceaux
+     * @param EntityManagerInterface $em         Entity manager Doctrine (playlist, morceaux déjà présents)
+     * @param TranslatorInterface    $translator Traducteur des libellés de filtres
+     */
     #[Route('/songs', name: 'app_picker_songs', methods: ['GET'])]
     public function songs(
         Request $request,
@@ -201,6 +243,17 @@ final class PickerController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /picker/playlists (name: app_picker_playlists)
+     *
+     * Liste paginée des playlists filtrables (texte, visibilité) pouvant
+     * être liées à un groupe (group_id, droit GROUP_MANAGE_PLAYLISTS) ;
+     * pour les non-admins, seules les playlists possédées sont proposées.
+     *
+     * @param Request                $request    Requête HTTP (group_id, q, visibility, membership, page)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (groupe, liens existants)
+     * @param TranslatorInterface    $translator Traducteur des libellés de filtres
+     */
     #[Route('/playlists', name: 'app_picker_playlists', methods: ['GET'])]
     public function playlists(
         Request $request,

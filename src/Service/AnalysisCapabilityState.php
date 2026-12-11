@@ -6,23 +6,42 @@ namespace App\Service;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Lit l'état de disponibilité du service d'analyse publié par l'orchestrateur
+ * (var/runtime/orchestrator/analysis-capability.json) et l'expose sous forme
+ * de statut public, uniquement s'il est frais (moins de 10 secondes) et
+ * conforme à l'instance attendue (dev/prod).
+ *
+ * Dépendances clés : projectDir (kernel.project_dir).
+ */
 final class AnalysisCapabilityState
 {
     public const SCHEMA_VERSION = 'ezs.analysis-capability.v1';
     public const FRESH_AFTER_SECONDS = 10;
 
+    /**
+     * @param string $projectDir Répertoire racine du projet.
+     */
     public function __construct(
         #[Autowire('%kernel.project_dir%')]
         private readonly string $projectDir,
     ) {
     }
 
+    /**
+     * Indique si le service d'analyse est disponible selon le dernier heartbeat.
+     *
+     * @return bool
+     */
     public function isAvailable(): bool
     {
         return ($this->publicStatus()['available'] ?? false) === true;
     }
 
     /**
+      * Construit le statut public de disponibilité du service d'analyse
+      * (disponible, file d'attente, cible, âge du dernier heartbeat, raison).
+      *
      * @return array{
      *   online:bool,
      *   available:bool,

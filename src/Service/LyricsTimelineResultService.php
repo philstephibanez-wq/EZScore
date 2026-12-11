@@ -6,9 +6,28 @@ use App\Domain\Song\SongTimelineEvent;
 use App\Domain\Song\SongTimelineEventRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
+/**
+ * Applique le résultat d'une analyse de paroles (alignement mot à mot sur
+ * les beats) à la timeline d'un morceau : supprime les anciens événements
+ * lyriques et crée un événement par mot avec sa position (mesure/beat) et son
+ * payload (confiance, syllabes, cue, version d'analyse).
+ *
+ * Dépendances clés : SongTimelineEventRepository, EntityManagerInterface.
+ */
 final class LyricsTimelineResultService
 {
+    /**
+     * @param SongTimelineEventRepository $timeline Dépôt des événements de timeline.
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     */
     public function __construct(private readonly SongTimelineEventRepository $timeline,private readonly EntityManagerInterface $em){}
+    /**
+     * Remplace les événements lyriques du morceau par le résultat d'alignement.
+     *
+     * @param Song $song Morceau concerné.
+     * @param array $result Résultat brut (words[], version, language).
+     * @return array Résumé (schema_version, nombre de mots, langue).
+     */
     public function apply(Song $song,array $result): array
     {
         foreach($this->timeline->findForSongAndType($song,SongTimelineEvent::TYPE_LYRIC) as $old)$this->em->remove($old);

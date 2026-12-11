@@ -7,6 +7,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: SongCollaboratorRepository::class)]
 #[ORM\Table(name: 'song_collaborators')]
 #[ORM\UniqueConstraint(name: 'uniq_song_collaborator', columns: ['song_id','user_id'])]
+/**
+ * Collaborateur autorisé à éditer un morceau.
+ *
+ * Table associée : song_collaborators, contrainte d'unicité (song_id, user_id).
+ * Relations : ManyToOne vers Song et User (CASCADE) et vers l'utilisateur ayant accordé le droit (granted_by, RESTRICT).
+ */
 class SongCollaborator {
     #[ORM\Id] #[ORM\GeneratedValue] #[ORM\Column] private ?int $id=null;
     #[ORM\ManyToOne(targetEntity: Song::class)] #[ORM\JoinColumn(name:'song_id',nullable:false,onDelete:'CASCADE')] private Song $song;

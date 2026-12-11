@@ -11,6 +11,12 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'playlists')]
+/**
+ * Playlist de morceaux, propriété d'un utilisateur et partageable avec des groupes.
+ *
+ * Table associée : playlists.
+ * Relations : ManyToOne vers User (owner_user_id et created_by, CASCADE) et OneToMany groupLinks (PlaylistGroup, mappedBy playlist, orphanRemoval).
+ */
 class Playlist
 {
     #[ORM\Id]
@@ -20,6 +26,7 @@ class Playlist
 
     #[ORM\ManyToOne(targetEntity: User::class)]
     #[ORM\JoinColumn(name: 'owner_user_id', nullable: false, onDelete: 'CASCADE')]
+/** Propriétaire de la playlist (owner_user_id, onDelete CASCADE). */
     private User $ownerUser;
 
     #[ORM\ManyToOne(targetEntity: User::class)]
@@ -33,6 +40,7 @@ class Playlist
     private ?string $description = null;
 
     #[ORM\Column]
+/** Visibilité publique de la playlist dans le catalogue. */
     private bool $public = false;
 
     #[ORM\Column]
@@ -40,6 +48,7 @@ class Playlist
 
     /** @var Collection<int, PlaylistGroup> */
     #[ORM\OneToMany(mappedBy: 'playlist', targetEntity: PlaylistGroup::class, orphanRemoval: true)]
+/** Liens vers les groupes ayant accès à la playlist (OneToMany, mappedBy playlist, orphanRemoval). Collection<int, PlaylistGroup>. */
     private Collection $groupLinks;
 
     public function __construct()
@@ -63,6 +72,10 @@ class Playlist
     /** @return Collection<int, PlaylistGroup> */
     public function getGroupLinks(): Collection { return $this->groupLinks; }
     /** @return list<UserGroup> */
+    /**
+     * Retourne la liste des groupes ayant accès à la playlist.
+     * @return list<UserGroup>
+     */
     public function getGroups(): array
     {
         return array_values(array_map(

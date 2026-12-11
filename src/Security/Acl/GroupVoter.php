@@ -11,6 +11,14 @@ use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\AccessDecisionManagerInterface;
 use Symfony\Component\Security\Core\Authorization\Voter\Voter;
 
+/**
+ * Voter d'autorisation sur les groupes (UserGroup).
+ *
+ * Rôle dans la chaîne de sécurité : décide des privilèges GROUP_*.
+ * GROUP_CREATE (sujet null) est réservé aux utilisateurs ROLE_EDITOR ;
+ * les privilèges d'objet sont ensuite évalués selon le rôle du membre
+ * dans le groupe (owner, manager ou membre simple).
+ */
 final class GroupVoter extends Voter
 {
     private const OBJECT_PRIVILEGES = [
@@ -22,17 +30,33 @@ final class GroupVoter extends Voter
         AclPrivilege::GROUP_DELEGATE,
     ];
 
+    /**
+     * Constructeur du voter.
+     *
+     * @param EntityManagerInterface         $em                   Entity manager pour la recherche d'appartenance
+     * @param AccessDecisionManagerInterface $accessDecisionManager Décideur d'accès (vérification ROLE_ADMIN / ROLE_EDITOR)
+     */
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly AccessDecisionManagerInterface $accessDecisionManager,
     ) {}
 
+    /**
+     * Accepte GROUP_CREATE avec un sujet null (création de groupe) et les
+     * privilèges d'objet GROUP_* appliqués à un UserGroup.
+     */
     protected function supports(string $attribute, mixed $subject): bool
     {
         if ($attribute === AclPrivilege::GROUP_CREATE) return $subject === null;
         return $subject instanceof UserGroup && in_array($attribute, self::OBJECT_PRIVILEGES, true);
     }
 
+    /**
+     * Évalue le privilège demandé sur le groupe selon le rôle de
+     * l'utilisateur dans le groupe : lecture pour tout membre, gestion
+     * (édition, membres, playlists) pour owner/manager, suppression et
+     * délégation réservées au owner.
+     */
     protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token): bool
     {
         $user = $token->getUser();

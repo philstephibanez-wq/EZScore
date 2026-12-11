@@ -10,6 +10,13 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: SongRepository::class)]
 #[ORM\Table(name: 'songs')]
 #[ORM\Index(name: 'IDX_SONGS_PUBLISHED_AT', columns: ['published_at'])]
+/**
+ * Morceau du catalogue : métadonnées musicales, audio importé, paroles et publication.
+ *
+ * Table associée : songs (index sur published_at).
+ * Relation : ManyToOne vers User éditeur (editor_id, SET NULL).
+ * Cycle de vie (SongStatus) : imported -> analyzed -> editing -> published.
+ */
 class Song
 {
     #[ORM\Id]
@@ -34,6 +41,7 @@ class Song
     private ?User $editor = null;
 
     #[ORM\Column(length: 16, enumType: SongStatus::class)]
+/** État courant du morceau dans le cycle de vie (voir SongStatus). */
     private SongStatus $status = SongStatus::Imported;
 
     #[ORM\Column(length: 8)]
@@ -61,6 +69,7 @@ class Song
     private ?string $comment = null;
 
     #[ORM\Column(name: 'lyrics_source_text', type: 'text', nullable: true)]
+/** Texte source des paroles, fins de ligne normalisées en LF à l'écriture. */
     private ?string $lyricsSourceText = null;
 
     #[ORM\Column(name: 'lyrics_current_revision_id', nullable: true)]
@@ -82,6 +91,7 @@ class Song
     private ?int $audioSize = null;
 
     #[ORM\Column(length: 64, nullable: true)]
+/** Empreinte SHA-256 du fichier audio importé (détection de doublons). */
     private ?string $audioSha256 = null;
 
     #[ORM\Column(nullable: true)]
@@ -116,6 +126,7 @@ class Song
     public function setEditor(?User $editor): self { $this->editor = $editor; return $this->touch(); }
     public function getStatus(): SongStatus { return $this->status; }
 
+    /** Repasse le morceau à l'état imported et efface la date de publication. */
     public function markImported(): self
     {
         $this->status = SongStatus::Imported;
@@ -123,6 +134,7 @@ class Song
         return $this->touch();
     }
 
+    /** Passe le morceau à l'état analyzed (analyse musicale terminée). */
     public function markAnalyzed(): self
     {
         $this->status = SongStatus::Analyzed;
@@ -130,6 +142,7 @@ class Song
         return $this->touch();
     }
 
+    /** Passe le morceau en édition (editing) et efface la date de publication. */
     public function markEditing(): self
     {
         $this->status = SongStatus::Editing;
@@ -139,6 +152,10 @@ class Song
 
     public function getTimeSignature(): string { return $this->timeSignature; }
 
+    /**
+     * Définit la signature rythmique au format N/D (ex. 4/4) ou 'auto'.
+     * @throws \InvalidArgumentException si le format est invalide (numérateur 1-32, dénominateur 1/2/4/8/16/32).
+     */
     public function setTimeSignature(string $timeSignature): self
     {
         if ($timeSignature !== 'auto') {
@@ -158,6 +175,10 @@ class Song
 
     public function getKeySignature(): ?string { return $this->keySignature; }
 
+    /**
+     * Définit la tonalité (ex. C, F#, Bbm) ; une chaîne vide vaut null.
+     * @throws \InvalidArgumentException si la tonalité est invalide.
+     */
     public function setKeySignature(?string $keySignature): self
     {
         if ($keySignature !== null) {
@@ -179,6 +200,10 @@ class Song
 
     public function getChordAnalysisLevel(): string { return $this->chordAnalysisLevel; }
 
+    /**
+     * Définit le niveau d'analyse des accords : beginner, intermediate ou expert.
+     * @throws \InvalidArgumentException pour toute autre valeur.
+     */
     public function setChordAnalysisLevel(string $level): self
     {
         if (!in_array($level, ['beginner', 'intermediate', 'expert'], true)) {
@@ -191,6 +216,10 @@ class Song
 
     public function getCapo(): int { return $this->capo; }
 
+    /**
+     * Définit la position du capo.
+     * @throws \InvalidArgumentException si la valeur sort de 0-11.
+     */
     public function setCapo(int $capo): self
     {
         if ($capo < 0 || $capo > 11) {
@@ -205,6 +234,7 @@ class Song
     public function getStrummingAlternate(): ?string { return $this->strummingAlternate; }
     public function setStrummingAlternate(?string $value): self { $this->strummingAlternate = $this->normaliseNullable($value); return $this->touch(); }
     public function getLyricsSourceText(): ?string { return $this->lyricsSourceText; }
+    /** Enregistre le texte source des paroles en normalisant les fins de ligne en LF. */
     public function setLyricsSourceText(?string $value): self
     {
         $this->lyricsSourceText = $value === null ? null : str_replace(["\r\n","\r"],"\n",$value);
@@ -230,6 +260,10 @@ class Song
     public function getAudioSha256(): ?string { return $this->audioSha256; }
     public function getImportedAt(): ?\DateTimeImmutable { return $this->importedAt; }
 
+    /**
+     * Enregistre les métadonnées de l'audio importé (nom, chemin, MIME, taille, SHA-256, date d'import).
+     * @throws \InvalidArgumentException si le SHA-256 n'est pas hexadécimal 64 caractères ou si la taille est nulle.
+     */
     public function setImportedAudio(
         string $originalName,
         string $storagePath,
@@ -256,8 +290,10 @@ class Song
     }
 
     public function getPublishedAt(): ?\DateTimeImmutable { return $this->publishedAt; }
+    /** Vrai si le morceau est à l'état published. */
     public function isPublished(): bool { return $this->status === SongStatus::Published; }
 
+    /** Publie le morceau (status published) et horodate publishedAt. */
     public function publish(?\DateTimeImmutable $publishedAt = null): self
     {
         $this->status = SongStatus::Published;
@@ -265,6 +301,7 @@ class Song
         return $this->touch();
     }
 
+    /** Dépublie le morceau en le repassant en édition. */
     public function unpublish(): self { return $this->markEditing(); }
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
     public function getUpdatedAt(): \DateTimeImmutable { return $this->updatedAt; }

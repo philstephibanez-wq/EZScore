@@ -12,8 +12,32 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Changement de locale de l'application.
+ *
+ * Enregistre la locale demandée en session (et sur le compte de
+ * l'utilisateur connecté), puis redirige vers la page d'origine (referer)
+ * avec le préfixe de locale réécrit, ou vers le catalogue public.
+ *
+ * Dépendances clés : EntityManagerInterface (locale persistée de
+ * l'utilisateur), paramètre app.supported_locales.
+ *
+ * Route principale : POST /locale/{locale} (app_locale).
+ */
 final class LocaleController extends AbstractController
 {
+    /**
+     * POST /locale/{locale} (name: app_locale)
+     *
+     * Change la locale active (jeton CSRF requis, locale parmi
+     * app.supported_locales) : mise à jour de la session, de l'utilisateur
+     * connecté, puis redirection vers le referer localisé ou le catalogue.
+     *
+     * @param string                 $locale           Locale demandée (fr/en, paramètre de route)
+     * @param Request                $request          Requête HTTP (jeton CSRF + en-tête referer)
+     * @param EntityManagerInterface $em               Entity manager Doctrine (locale de l'utilisateur)
+     * @param array                  $supportedLocales Locales supportées (paramètre app.supported_locales)
+     */
     #[Route('/locale/{locale}', name: 'app_locale', methods: ['POST'])]
     public function change(
         string $locale,

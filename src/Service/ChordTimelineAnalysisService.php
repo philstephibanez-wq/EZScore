@@ -7,8 +7,20 @@ namespace App\Service;
 use App\Domain\Song\Song;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Lance l'analyse harmonique d'un morceau via le script Python
+ * analysis/chord_timeline_analysis.py, en fournissant l'audio source, les
+ * stems disponibles et les réglages du morceau (niveau d'analyse, signature
+ * temporelle).
+ *
+ * Dépendances clés : SongStemStorage, projectDir (kernel.project_dir).
+ */
 final class ChordTimelineAnalysisService
 {
+    /**
+     * @param SongStemStorage $storage Stockage des stems et de l'audio source.
+     * @param string $projectDir Répertoire racine du projet.
+     */
     public function __construct(
         private readonly SongStemStorage $storage,
         #[Autowire('%kernel.project_dir%')]

@@ -12,6 +12,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\UniqueConstraint(name: 'uniq_user_song_stem_mix', columns: ['user_id', 'song_id'])]
 #[ORM\Index(name: 'IDX_USER_SONG_STEM_MIX_USER', columns: ['user_id'])]
 #[ORM\Index(name: 'IDX_USER_SONG_STEM_MIX_SONG', columns: ['song_id'])]
+/**
+ * Réglages personnalisés de mixage des stems (pistes séparées) d'un morceau pour un utilisateur.
+ *
+ * Table associée : user_song_stem_mixes, contrainte d'unicité (user_id, song_id).
+ * Relations : ManyToOne vers User et Song (CASCADE).
+ */
 final class UserSongStemMix
 {
     #[ORM\Id]
@@ -29,6 +35,7 @@ final class UserSongStemMix
 
     /** @var array<string,mixed> */
     #[ORM\Column(type: 'json')]
+/** Réglages de mixage sérialisés en JSON (volumes, mute, solo...). */
     private array $settings = [];
 
     #[ORM\Column]

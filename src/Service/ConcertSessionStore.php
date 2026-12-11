@@ -7,17 +7,33 @@ namespace App\Service;
 use App\Domain\User\User;
 use Symfony\Component\HttpKernel\KernelInterface;
 
+/**
+ * Stockage fichier (JSON sous var/concert_sessions) des sessions de concert :
+ * création par un maître, jonction par lien d'invitation, état de lecture
+ * (morceau, position, tempo) piloté par le maître, heartbeats des
+ * participants et purge des sessions expirées (TTL 4 h, 64 participants max).
+ */
 final class ConcertSessionStore
 {
     private const TTL_SECONDS = 14400;
     private const MAX_PARTICIPANTS = 64;
     private readonly string $directory;
 
+    /**
+     * @param KernelInterface $kernel Noyau Symfony (projectDir).
+     */
     public function __construct(KernelInterface $kernel)
     {
         $this->directory = $kernel->getProjectDir() . '/var/concert_sessions';
     }
 
+    /**
+     * Crée une session de concert dont l'utilisateur est le maître.
+     *
+     * @param User $master Utilisateur maître de la session.
+     * @return array{session:array,master_key:string,invite_token:string} Session
+     *               publique et clés secrètes remises au créateur.
+     */
     public function create(User $master): array
     {
         $this->ensureDirectory();
@@ -61,6 +77,13 @@ final class ConcertSessionStore
         return ['session' => $this->publicSession($session), 'master_key' => $masterKey, 'invite_token' => $inviteToken];
     }
 
+    /**
+     * Indique si un jeton d'invitation permet de rejoindre la session.
+     *
+     * @param string $sessionId Identifiant de session.
+     * @param string $inviteToken Jeton d'invitation brut.
+     * @return bool
+     */
     public function canJoin(string $sessionId, string $inviteToken): bool
     {
         $session = $this->load($sessionId);
@@ -68,6 +91,18 @@ final class ConcertSessionStore
         return hash_equals((string) ($session['invite_hash'] ?? ''), hash('sha256', $inviteToken));
     }
 
+    /**
+     * Fait rejoindre un participant à la session via le lien d'invitation.
+     *
+     * @param string $sessionId Identifiant de session.
+     * @param string $inviteToken Jeton d'invitation brut.
+     * @param string $name Nom affiché du participant.
+     * @param string $deviceType Type d'appareil (navigateur, etc.).
+     * @return array{session:array,client_id:string,client_key:string} Session publique
+     *               et identifiants du participant.
+     * @throws \RuntimeException Si l'invitation est invalide (INVALID_INVITE) ou la
+     *                            session pleine (SESSION_FULL).
+     */
     public function join(string $sessionId, string $inviteToken, string $name, string $deviceType = 'browser'): array
     {
         $clientId = bin2hex(random_bytes(8));
@@ -94,6 +129,19 @@ final class ConcertSessionStore
         return ['session' => $this->publicSession($session), 'client_id' => $clientId, 'client_key' => $clientKey];
     }
 
+    /**
+     * Applique un patch d'état de lecture (morceau, lecture, position, tempo)
+     * réservé au maître de la session.
+     *
+     * @param string $sessionId Identifiant de session.
+     * @param int $masterUserId Identifiant de l'utilisateur maître.
+     * @param string $masterKey Clé maître secrète.
+     * @param array $patch Champs à mettre à jour (song_id, song_title, playing,
+     *                     position_ms, tempo).
+     * @return array Session publique après mutation.
+     * @throws \RuntimeException Si l'appelant n'est pas le maître (NOT_MASTER,
+     *                            INVALID_MASTER_KEY).
+     */
     public function updateState(string $sessionId, int $masterUserId, string $masterKey, array $patch): array
     {
         $now = $this->nowMs();
@@ -116,6 +164,15 @@ final class ConcertSessionStore
         return $this->publicSession($session);
     }
 
+    /**
+     * Retourne l'état public de la session pour un participant authentifié.
+     *
+     * @param string $sessionId Identifiant de session.
+     * @param string $clientId Identifiant client du participant.
+     * @param string $clientKey Clé client secrète.
+     * @return array Session publique.
+     * @throws \RuntimeException Si la session est introuvable ou le client invalide.
+     */
     public function stateForClient(string $sessionId, string $clientId, string $clientKey): array
     {
         $session = $this->load($sessionId);
@@ -124,6 +181,15 @@ final class ConcertSessionStore
         return $this->publicSession($session);
     }
 
+    /**
+     * Enregistre la présence d'un participant et renouvelle l'expiration.
+     *
+     * @param string $sessionId Identifiant de session.
+     * @param string $clientId Identifiant client du participant.
+     * @param string $clientKey Clé client secrète.
+     * @return array Session publique après mutation.
+     * @throws \RuntimeException Si le client est invalide.
+     */
     public function heartbeat(string $sessionId, string $clientId, string $clientKey): array
     {
         $now = $this->nowMs();
@@ -136,6 +202,15 @@ final class ConcertSessionStore
         return $this->publicSession($session);
     }
 
+    /**
+     * Retourne l'état public de la session pour le maître authentifié.
+     *
+     * @param string $sessionId Identifiant de session.
+     * @param int $masterUserId Identifiant de l'utilisateur maître.
+     * @param string $masterKey Clé maître secrète.
+     * @return array|null Session publique, null si la session n'existe plus.
+     * @throws \RuntimeException Si l'appelant n'est pas le maître.
+     */
     public function publicStateForMaster(string $sessionId, int $masterUserId, string $masterKey): ?array
     {
         $session = $this->load($sessionId);

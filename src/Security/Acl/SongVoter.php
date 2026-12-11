@@ -13,10 +13,15 @@ use Symfony\Component\Security\Core\Authorization\AccessDecisionManagerInterface
 use Symfony\Component\Security\Core\Authorization\Voter\Voter;
 
 /**
- * Central song authorization resource.
+ * Voter d'autorisation centralisé sur les morceaux (Song).
  *
- * This removes song-visibility rules from playlist/group code and gives the
- * remaining song controllers a single Symfony-native policy to converge on.
+ * Rôle dans la chaîne de sécurité : point unique de décision des privilèges
+ * SONG_VIEW, SONG_EDIT, SONG_PUBLISH et SONG_REPLACE_AUDIO, afin de ne pas
+ * disperser les règles de visibilité des morceaux dans le code des playlists
+ * et des groupes. Un morceau publié est visible par tous ; sinon, seuls les
+ * éditeurs (ROLE_EDITOR) ayant accès en édition au morceau (via
+ * SongAccessPolicy) sont autorisés. L'administrateur (ROLE_ADMIN) est
+ * toujours accepté.
  */
 final class SongVoter extends Voter
 {
@@ -27,17 +32,31 @@ final class SongVoter extends Voter
         AclPrivilege::SONG_REPLACE_AUDIO,
     ];
 
+    /**
+     * Constructeur du voter.
+     *
+     * @param AccessDecisionManagerInterface $accessDecisionManager Décideur d'accès (vérification ROLE_ADMIN / ROLE_EDITOR)
+     * @param SongAccessPolicy               $songAccess            Politique d'accès aux morceaux (canEdit)
+     */
     public function __construct(
         private readonly AccessDecisionManagerInterface $accessDecisionManager,
         private readonly SongAccessPolicy $songAccess,
     ) {
     }
 
+    /**
+     * Accepte les privilèges SONG_* appliqués à une entité Song.
+     */
     protected function supports(string $attribute, mixed $subject): bool
     {
         return $subject instanceof Song && in_array($attribute, self::SUPPORTED, true);
     }
 
+    /**
+     * Évalue le privilège demandé sur le morceau : un morceau publié est
+     * visible par tous, sinon le privilège est accordé aux éditeurs ayant
+     * accès en édition au morceau.
+     */
     protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token): bool
     {
         if (!$subject instanceof Song) {

@@ -11,6 +11,21 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Commande console « ezscore:admin-mail-audit ».
+ *
+ * Audite les adresses admin/error déclarées dans les fichiers .env du projet
+ * et les compare à l'adresse attendue résolue par AdminRecipientResolver,
+ * sans jamais afficher de secrets (les clés sensibles sont masquées).
+ *
+ * Aucun argument ni option.
+ *
+ * Exemple d'appel :
+ *   php bin/console ezscore:admin-mail-audit
+ *
+ * Code retour : 0 (ADMIN_MAIL_AUDIT_OK) si tout correspond,
+ * 1 (ADMIN_MAIL_AUDIT_DIFF=n) si n écarts sont détectés.
+ */
 #[AsCommand(name: 'ezscore:admin-mail-audit', description: 'Audite les adresses admin/error des fichiers env sans afficher de secrets.')]
 final class AdminMailAuditCommand extends Command
 {
@@ -19,6 +34,13 @@ final class AdminMailAuditCommand extends Command
         #[Autowire('%kernel.project_dir%')] private readonly string $projectDir,
     ) { parent::__construct(); }
 
+    /**
+     * Exécute l'audit : parcourt les fichiers .env présents, liste les clés
+     * contenant ADMIN/ERROR/MAIL/EMAIL/RECIPIENT et marque OK/DIFF chaque
+     * adresse e-mail valide trouvée.
+     *
+     * @return int Command::SUCCESS si aucune divergence, Command::FAILURE sinon
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $admin = $this->adminRecipient->resolve();

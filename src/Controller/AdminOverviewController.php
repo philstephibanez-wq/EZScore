@@ -19,9 +19,35 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Tableau de bord d'administration (préfixe /admin).
+ *
+ * Vue d'ensemble destinée aux administrateurs : statistiques globales
+ * (utilisateurs, rôles, groupes, playlists) et listes paginées et
+ * filtrables des groupes (avec membres par rôle) et des playlists.
+ *
+ * Dépendances clés : EntityManagerInterface (Doctrine) pour les
+ * repositories, ListPagination pour la pagination et les filtres.
+ *
+ * Route principale : GET /admin (admin_overview).
+ */
 #[Route('/admin')]
 final class AdminOverviewController extends AbstractController
 {
+    /**
+     * GET /admin (name: admin_overview)
+     *
+     * Affiche la page de vue d'ensemble admin : compteurs (utilisateurs,
+     * rôles, groupes, playlists) et tableaux paginés des groupes (avec
+     * propriétaires, gestionnaires, membres et nombre de playlists liées)
+     * et des playlists (propriétaire, groupes liés, nombre de morceaux,
+     * statistiques d'invitations). Filtres : recherche texte, lettre
+     * initiale, rôle de membre, visibilité de playlist.
+     *
+     * @param Request                $request    Requête HTTP (filtres de liste en query string)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (repositories User, UserGroup, Playlist, etc.)
+     * @param ListPagination         $pagination Service de pagination, recherche et filtre alphabétique
+     */
     #[Route('', name: 'admin_overview', methods: ['GET'])]
     public function index(
         Request $request,

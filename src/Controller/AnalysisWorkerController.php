@@ -14,6 +14,20 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * API interne pour le worker d'analyse headless (préfixe /internal/analysis).
+ *
+ * Endpoints JSON consommés par le worker d'analyse : réclame du prochain
+ * job en file, consultation du statut d'un job, mise à jour de la
+ * progression, complétion (avec validation du contrat de résultat) et
+ * échec. Toutes les routes sont protégées par AnalysisWorkerTokenGuard.
+ *
+ * Dépendances clés : AnalysisWorkerTokenGuard, AnalysisJobManager,
+ * AnalysisPayloadContract (contrat/validation des payloads).
+ *
+ * Routes principales : POST /internal/analysis/jobs/claim,
+ * GET /jobs/{id}, POST /jobs/{id}/progress|complete|fail.
+ */
 #[Route('/internal/analysis')]
 final class AnalysisWorkerController extends AbstractController
 {
@@ -24,6 +38,15 @@ final class AnalysisWorkerController extends AbstractController
     ) {
     }
 
+    /**
+     * POST /internal/analysis/jobs/claim (name: internal_analysis_job_claim)
+     *
+     * Réclame le prochain job en file d'attente et renvoie le payload
+     * normalisé par AnalysisPayloadContract. Renvoie 204 si aucun job n'est
+     * disponible.
+     *
+     * @param Request $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/jobs/claim', name: 'internal_analysis_job_claim', methods: ['POST'])]
     public function claim(Request $request): Response
     {
@@ -37,6 +60,15 @@ final class AnalysisWorkerController extends AbstractController
         return $this->json($this->contract->workerPayload($job));
     }
 
+    /**
+     * GET /internal/analysis/jobs/{id} (name: internal_analysis_job_status)
+     *
+     * Renvoie le statut complet d'un job d'analyse : type, statut,
+     * progression, code d'erreur et date de mise à jour.
+     *
+     * @param AnalysisJob $job     Job consulté (paramètre de route converti par Doctrine)
+     * @param Request     $request Requête HTTP (protégée par jeton worker)
+     */
     #[Route('/jobs/{id}', name: 'internal_analysis_job_status', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function status(AnalysisJob $job, Request $request): JsonResponse
     {
@@ -54,6 +86,15 @@ final class AnalysisWorkerController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/jobs/{id}/progress (name: internal_analysis_job_progress)
+     *
+     * Met à jour la progression (0..100) d'un job ; 422 si la valeur est
+     * invalide, 409 en cas de conflit d'état.
+     *
+     * @param AnalysisJob $job     Job ciblé (paramètre de route)
+     * @param Request     $request Requête HTTP (payload JSON avec le champ progress)
+     */
     #[Route('/jobs/{id}/progress', name: 'internal_analysis_job_progress', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function progress(AnalysisJob $job, Request $request): JsonResponse
     {
@@ -85,6 +126,16 @@ final class AnalysisWorkerController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/jobs/{id}/complete (name: internal_analysis_job_complete)
+     *
+     * Termine un job après validation du résultat soumis (contrat
+     * AnalysisPayloadContract) ; 422 si le payload est invalide, 409 en cas
+     * de conflit d'état.
+     *
+     * @param AnalysisJob $job     Job à terminer (paramètre de route)
+     * @param Request     $request Requête HTTP (payload JSON du résultat à valider)
+     */
     #[Route('/jobs/{id}/complete', name: 'internal_analysis_job_complete', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function complete(AnalysisJob $job, Request $request): JsonResponse
     {
@@ -106,6 +157,15 @@ final class AnalysisWorkerController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /internal/analysis/jobs/{id}/fail (name: internal_analysis_job_fail)
+     *
+     * Marque un job comme « failed » avec le code d'erreur fourni dans le
+     * payload (error_code obligatoire) ; 422 si absent, 409 en cas de conflit.
+     *
+     * @param AnalysisJob $job     Job à faire échouer (paramètre de route)
+     * @param Request     $request Requête HTTP (payload JSON avec le champ error_code)
+     */
     #[Route('/jobs/{id}/fail', name: 'internal_analysis_job_fail', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function fail(AnalysisJob $job, Request $request): JsonResponse
     {

@@ -7,6 +7,10 @@ namespace App\Domain\Analysis;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
+/**
+ * Repository Doctrine des AnalysisJob (table analysis_jobs).
+ * Alimente la file de traitement du worker d'analyse (desktop/headless).
+ */
 final class AnalysisJobRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
@@ -15,6 +19,11 @@ final class AnalysisJobRepository extends ServiceEntityRepository
     }
 
     /** @return list<AnalysisJob> */
+    /**
+     * Retourne les tâches visibles par le bureau : queued et running,
+     * les running en premier puis les plus anciennes.
+     * @return list<AnalysisJob>
+     */
     public function findDesktopQueue(int $limit = 100): array
     {
         return $this->createQueryBuilder('job')
@@ -33,11 +42,16 @@ final class AnalysisJobRepository extends ServiceEntityRepository
             ->getResult();
     }
 
+    /**
+     * Retourne les tâches running dont le bail (updatedAt) est périmé avant $cutoff.
+     * @return list<AnalysisJob>
+     */
     public function findStaleRunning(\DateTimeImmutable $cutoff): array
     {
         return $this->createQueryBuilder('job')->andWhere('job.status = :status')->andWhere('job.updatedAt < :cutoff')->setParameter('status', AnalysisJobStatus::Running->value)->setParameter('cutoff',$cutoff)->orderBy('job.updatedAt','ASC')->getQuery()->getResult();
     }
 
+    /** Retourne la plus ancienne tâche en attente, ou null si la file est vide. */
     public function findNextQueued(): ?AnalysisJob
     {
         return $this->createQueryBuilder('job')

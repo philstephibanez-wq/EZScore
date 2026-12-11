@@ -3,10 +3,21 @@ declare(strict_types=1);
 
 namespace App\Security\Acl;
 
+/**
+ * Catalogue des privilèges ACL de l'application.
+ *
+ * Rôle dans la chaîne de sécurité : constantes d'attributs transmises aux
+ * voters (voir src/Security/Acl/*Voter.php) via is_granted() pour décider de
+ * l'autorisation sur les playlists, groupes, événements et morceaux.
+ *
+ * Le constructeur privé empêche l'instanciation : classe utilitaire
+ * regroupant uniquement des constantes.
+ */
 final class AclPrivilege
 {
     private function __construct() {}
 
+    /** @var string Privilèges applicables aux playlists (voir PlaylistVoter) */
     public const PLAYLIST_VIEW = 'PLAYLIST_VIEW';
     public const PLAYLIST_EDIT = 'PLAYLIST_EDIT';
     public const PLAYLIST_DELETE = 'PLAYLIST_DELETE';
@@ -16,6 +27,7 @@ final class AclPrivilege
     public const PLAYLIST_INVITE = 'PLAYLIST_INVITE';
     public const PLAYLIST_REVOKE_SHARE = 'PLAYLIST_REVOKE_SHARE';
 
+    /** @var string Privilèges applicables aux groupes (voir GroupVoter) */
     public const GROUP_CREATE = 'GROUP_CREATE';
     public const GROUP_VIEW = 'GROUP_VIEW';
     public const GROUP_EDIT = 'GROUP_EDIT';
@@ -24,10 +36,12 @@ final class AclPrivilege
     public const GROUP_MANAGE_PLAYLISTS = 'GROUP_MANAGE_PLAYLISTS';
     public const GROUP_DELEGATE = 'GROUP_DELEGATE';
 
+    /** @var string Privilèges applicables aux événements (voir EventVoter) */
     public const EVENT_VIEW = 'EVENT_VIEW';
     public const EVENT_MANAGE = 'EVENT_MANAGE';
     public const EVENT_INVITE = 'EVENT_INVITE';
 
+    /** @var string Privilèges applicables aux morceaux (voir SongVoter) */
     public const SONG_VIEW = 'SONG_VIEW';
     public const SONG_EDIT = 'SONG_EDIT';
     public const SONG_PUBLISH = 'SONG_PUBLISH';

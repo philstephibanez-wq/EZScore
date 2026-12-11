@@ -1,4 +1,20 @@
 #!/usr/bin/env python3
+"""Point d'entrée du worker d'analyse EZScore (protocole ``ezscore.analysis-job.v2``).
+
+Rôle : valider un job d'analyse (enveloppe JSON) puis le dispatcher vers
+``analysis.jobs.dispatch_job``. Aucune analyse n'est importée avant la
+validation du contrat, afin qu'un job invalide ne déclenche aucun import.
+
+Pipeline :
+    1. prepare  : lecture de l'enveloppe JSON du job ;
+    2. validate : protocole, job_id, cible, racine attendue, chemins et CUDA ;
+    3. dispatch : import différé de ``jobs.dispatch_job`` puis exécution ;
+    4. report   : événement JSON ``job_complete`` / ``job_exit`` / ``job_error``.
+
+Entrées : ``--job-file`` (chemin de l'enveloppe JSON du job).
+Sorties : événements JSON sur stdout/stderr ; code de retour 0, rc du job, ou 70.
+Modèles : aucun directement ; délègue aux moteurs d'analyse du paquet ``jobs``.
+"""
 from __future__ import annotations
 
 import argparse
@@ -13,10 +29,27 @@ ALLOWED_TARGETS = {"dev", "prod"}
 
 
 def _norm(path: Path) -> str:
+    """Normalise un chemin absolu pour comparaison insensible à la casse (Windows).
+
+    Args:
+        path: chemin à normaliser.
+
+    Returns:
+        str: chemin absolu en minuscules de casse normalisée (``normcase``).
+    """
     return os.path.normcase(os.path.abspath(str(path)))
 
 
 def _is_under(path: Path, root: Path) -> bool:
+    """Vérifie qu'un chemin réside strictement sous une racine autorisée.
+
+    Args:
+        path: chemin candidat.
+        root: racine autorisée.
+
+    Returns:
+        bool: True si ``path`` est égal à ``root`` ou contenu dedans.
+    """
     try:
         Path(_norm(path)).relative_to(Path(_norm(root)))
         return True
@@ -25,6 +58,18 @@ def _is_under(path: Path, root: Path) -> bool:
 
 
 def _validate_paths(value: Any, root: Path) -> None:
+    """Valide récursivement les chemins absolus portés par le job.
+
+    Seuls les chemins absolus de type lecteur (``X:\\`` ou ``X:/``) sont
+    contrôlés : tout chemin hors de ``root`` lève une erreur.
+
+    Args:
+        value: fragment d'enveloppe JSON (dict, list, str ou autre).
+        root: racine autorisée pour les chemins du job.
+
+    Raises:
+        RuntimeError: si un chemin absolu pointe hors de ``root``.
+    """
     if isinstance(value, dict):
         for nested in value.values():
             _validate_paths(nested, root)
@@ -44,6 +89,14 @@ def _validate_paths(value: Any, root: Path) -> None:
 
 
 def _require_cuda_if_needed(job: dict) -> None:
+    """Exige un runtime CUDA disponible lorsque le job déclare ``resource_class=gpu``.
+
+    Args:
+        job: enveloppe du job validée partiellement.
+
+    Raises:
+        RuntimeError: si torch est indisponible ou si aucun GPU CUDA n'est visible.
+    """
     if str(job.get("resource_class") or "gpu").lower() != "gpu":
         return
     try:
@@ -55,6 +108,20 @@ def _require_cuda_if_needed(job: dict) -> None:
 
 
 def validate_job(job: dict, root: Path) -> None:
+    """Valide le contrat complet d'un job d'analyse avant tout dispatch.
+
+    Contrôles : protocole, ``job_id`` positif, cible (dev/prod) cohérente avec
+    l'environnement, racine attendue (``EZS_EXPECTED_ROOT``), présence du
+    ``kind``, chemins confinés à ``root``, et CUDA si requis.
+
+    Args:
+        job: enveloppe JSON du job (doit être un dict).
+        root: racine du dépôt attendue (parents[1] de ce fichier).
+
+    Raises:
+        RuntimeError: code d'erreur explicite (``unsupported_job_protocol``,
+            ``invalid_job_id``, ``job_path_outside_target_root``, etc.).
+    """
     if job.get("protocol") != PROTOCOL:
         raise RuntimeError(
             f"unsupported_job_protocol:{job.get('protocol')!r};expected={PROTOCOL}"
@@ -91,6 +158,12 @@ def validate_job(job: dict, root: Path) -> None:
 
 
 def main() -> int:
+    """Point d'entrée CLI : lit le job, le valide, dispatche, rapporte en JSON.
+
+    Returns:
+        int: 0 si le job réussit, le code de retour du job sinon, 70 en cas
+        d'erreur de validation ou d'exécution (événement ``job_error`` sur stderr).
+    """
     parser = argparse.ArgumentParser(prog="EZScore analysis worker entrypoint")
     parser.add_argument("--job-file", required=True)
     args = parser.parse_args()
@@ -99,12 +172,16 @@ def main() -> int:
     job_path = Path(args.job_file)
 
     try:
+        # Phase prepare : lecture de l'enveloppe JSON du job.
         job = json.loads(job_path.read_text(encoding="utf-8"))
         if not isinstance(job, dict):
             raise RuntimeError("job_envelope_must_be_object")
 
+        # Phase validate : contrat complet avant tout import d'analyse.
         validate_job(job, root)
 
+        # Phase dispatch : import différé — un job invalide ne déclenche aucun
+        # import des moteurs d'analyse.
         # Import after contract validation so invalid jobs cannot trigger analysis imports.
         analysis_dir = Path(__file__).resolve().parent
         if str(analysis_dir) not in sys.path:
@@ -112,6 +189,7 @@ def main() -> int:
         from jobs import dispatch_job
 
         rc = dispatch_job(job, root)
+        # Phase report : événement JSON job_exit si le job a échoué.
         if rc != 0:
             print(json.dumps({
                 "event": "job_exit",
@@ -120,6 +198,7 @@ def main() -> int:
             }, ensure_ascii=False), flush=True)
             return int(rc)
 
+        # Phase report : événement JSON job_complete en cas de succès.
         print(json.dumps({
             "event": "job_complete",
             "job_id": int(job["job_id"]),
@@ -129,6 +208,7 @@ def main() -> int:
         return 0
 
     except Exception as exc:
+        # Phase report : événement JSON job_error sur stderr, code de retour 70.
         print(json.dumps({
             "event": "job_error",
             "error": str(exc),

@@ -20,11 +20,34 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Sélecteurs AJAX (pickers) pour les événements (préfixe /picker/events).
+ *
+ * Renvoie en JSON, paginés et filtrables par texte, les listes de groupes,
+ * playlists et utilisateurs éligibles pour un événement donné (paramètre
+ * event_id), avec contrôle des droits ACL (EVENT_MANAGE / EVENT_INVITE)
+ * et restriction aux groupes gérés / playlists possédées pour les non-admins.
+ *
+ * Dépendances clés : EntityManagerInterface (repositories Event, UserGroup,
+ * Playlist, User, EventParticipant).
+ *
+ * Routes principales : GET /picker/events/groups, /playlists, /users.
+ */
 #[Route('/picker/events')]
 final class EventPickerController extends AbstractController
 {
     private const PAGE_SIZE = 25;
 
+    /**
+     * GET /picker/events/groups (name: app_event_picker_groups)
+     *
+     * Liste paginée des groupes sélectionnables pour l'événement
+     * (groupes dont l'utilisateur est owner/manager, sauf admin) avec filtre
+     * texte. Droit EVENT_MANAGE requis sur l'événement.
+     *
+     * @param Request                $request Requête HTTP (event_id, q, page)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (repository UserGroup)
+     */
     #[Route('/groups', name: 'app_event_picker_groups', methods: ['GET'])]
     public function groups(Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -58,6 +81,16 @@ final class EventPickerController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /picker/events/playlists (name: app_event_picker_playlists)
+     *
+     * Liste paginée des playlists sélectionnables pour l'événement
+     * (playlists possédées par l'utilisateur, sauf admin) avec filtre texte.
+     * Droit EVENT_MANAGE requis sur l'événement.
+     *
+     * @param Request                $request Requête HTTP (event_id, q, page)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (repository Playlist)
+     */
     #[Route('/playlists', name: 'app_event_picker_playlists', methods: ['GET'])]
     public function playlists(Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -95,6 +128,17 @@ final class EventPickerController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /picker/events/users (name: app_event_picker_users)
+     *
+     * Liste paginée des utilisateurs actifs éligibles comme participants
+     * de l'événement (membres du groupe ou de la playlist associée), avec
+     * filtre texte et paramètre 'membership' (in/out) pour n'afficher que
+     * les participants déjà inscrits ou non. Droit EVENT_INVITE requis.
+     *
+     * @param Request                $request Requête HTTP (event_id, q, membership, page)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (repositories User, EventParticipant)
+     */
     #[Route('/users', name: 'app_event_picker_users', methods: ['GET'])]
     public function users(Request $request, EntityManagerInterface $em): JsonResponse
     {

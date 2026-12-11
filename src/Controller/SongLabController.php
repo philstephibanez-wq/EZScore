@@ -22,6 +22,24 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Laboratoire d'analyse d'un morceau (préfixe /song/{id}/lab).
+ *
+ * Espace réservé aux éditeurs du morceau (SongAccessPolicy) pour piloter
+ * le workflow d'analyse : tableau de bord, ChordsLab (profil d'accords,
+ * réglages capo/signature, filtre de bruit, surcharges manuelles d'accords,
+ * lancement et suivi du job d'analyse), LyricsLab (texte source, lancement
+ * et suivi des jobs d'extraction/alignement, correction mot à mot) et page
+ * de publication. La plupart des écritures exigent un jeton CSRF.
+ *
+ * Dépendances clés : SongAccessPolicy, SongWorkflowState,
+ * SongChordJobService, SongLyricsJobService, ChordTimelineAnalysisService,
+ * SongTimelineEventRepository, UserSongStemMixRepository,
+ * SongStemPlaybackStorage, EntityManagerInterface.
+ *
+ * Routes principales : GET /analysis, /chords, /lyrics, /publication ;
+ * POST /chords/analyze, /chords/settings, /lyrics/analyze, etc.
+ */
 #[Route('/song/{id}/lab', requirements: ['id' => '\d+'])]
 final class SongLabController extends AbstractController
 {
@@ -46,6 +64,16 @@ final class SongLabController extends AbstractController
         '16/8',
     ];
 
+    /**
+     * GET /song/{id}/lab/analysis (name: app_song_analysis_lab)
+     *
+     * Tableau de bord d'analyse du morceau : état du workflow (SongWorkflowState)
+     * et collaborateurs. Éditeur du morceau requis.
+     *
+     * @param Song                       $song          Morceau concerné (paramètre de route converti par Doctrine)
+     * @param SongWorkflowState          $workflow      Service d'état du workflow d'analyse
+     * @param SongCollaboratorRepository $collaborators Repository des collaborateurs du morceau
+     */
     #[Route('/analysis', name: 'app_song_analysis_lab', methods: ['GET'])]
     public function analysis(Song $song, SongWorkflowState $workflow, SongCollaboratorRepository $collaborators): Response
     {
@@ -53,6 +81,18 @@ final class SongLabController extends AbstractController
         return $this->render('song/analysis_dashboard.html.twig', ['song'=>$song,'workflow'=>$workflow->forSong($song),'collaborators'=>$collaborators->findForSong($song)]);
     }
 
+    /**
+     * GET /song/{id}/lab/chords (name: app_song_chordslab)
+     *
+     * Page ChordsLab : accords du morceau pour les trois profils
+     * (beginner/intermediate/expert), beats, signatures disponibles, mixage
+     * des stems de l'utilisateur et état de la lecture. Éditeur requis.
+     *
+     * @param Song                        $song     Morceau concerné (paramètre de route)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     * @param UserSongStemMixRepository   $mixes    Repository des mixages de stems
+     * @param SongStemPlaybackStorage     $playback Stockage de lecture des stems
+     */
     #[Route('/chords', name: 'app_song_chordslab', methods: ['GET'])]
     public function chords(
         Song $song,
@@ -106,6 +146,19 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/analyze (name: app_song_chordslab_analyze)
+     *
+     * Lance le job d'analyse des accords du morceau (SongChordJobService::queue)
+     * après avoir enregistré le filtre de bruit ; jeton CSRF requis et stems
+     * terminés exigés (workflow). Éditeur requis.
+     *
+     * @param Song                   $song     Morceau concerné (paramètre de route)
+     * @param Request                $request  Requête HTTP (champ filter_noise + jeton CSRF)
+     * @param SongChordJobService    $chordJobs Service de jobs d'accords (mise en file)
+     * @param SongWorkflowState      $workflow Service d'état du workflow (can_chords)
+     * @param EntityManagerInterface $em       Entity manager Doctrine (flush)
+     */
     #[Route('/chords/analyze', name: 'app_song_chordslab_analyze', methods: ['POST'])]
     public function analyzeChords(
         Song $song,
@@ -138,6 +191,16 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/noise-filter (name: app_song_chordslab_noise_filter)
+     *
+     * Active/désactive le filtre de bruit pour l'analyse des accords (payload
+     * JSON 'enabled' + jeton CSRF). Éditeur requis.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (payload JSON + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/chords/noise-filter', name: 'app_song_chordslab_noise_filter', methods: ['POST'])]
     public function saveChordNoiseFilter(Song $song, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -151,6 +214,15 @@ final class SongLabController extends AbstractController
         return $this->json(['ok' => true, 'enabled' => $song->isChordNoiseFilterEnabled()]);
     }
 
+    /**
+     * GET /song/{id}/lab/chords/status (name: app_song_chordslab_status)
+     *
+     * Renvoie le statut du dernier job d'analyse d'accords du morceau
+     * (statut, progression, erreur) ou {"status": "none"}. Éditeur requis.
+     *
+     * @param Song                $song      Morceau concerné (paramètre de route)
+     * @param SongChordJobService $chordJobs Service de jobs d'accords (dernier job)
+     */
     #[Route('/chords/status', name: 'app_song_chordslab_status', methods: ['GET'])]
     public function chordStatus(Song $song, SongChordJobService $chordJobs): JsonResponse
     {
@@ -171,6 +243,17 @@ final class SongLabController extends AbstractController
 
 
 
+    /**
+     * GET /song/{id}/lab/chords/profile/{profile} (name: app_song_chordslab_profile_data)
+     *
+     * Renvoie les événements d'accords du morceau pour le profil demandé
+     * (beginner|intermediate|expert) ; 422 si le profil est invalide.
+     * Éditeur requis.
+     *
+     * @param Song                        $song     Morceau concerné (paramètre de route)
+     * @param string                      $profile  Profil d'accords demandé (paramètre de route)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     */
     #[Route('/chords/profile/{profile}', name: 'app_song_chordslab_profile_data', methods: ['GET'])]
     public function chordProfileData(
         Song $song,
@@ -205,6 +288,17 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/profile (name: app_song_chordslab_profile)
+     *
+     * Enregistre le profil d'analyse des accords du morceau (beginner/
+     * intermediate/expert, payload JSON + jeton CSRF) ; 422 si invalide.
+     * Éditeur requis.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (payload JSON profile + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/chords/profile', name: 'app_song_chordslab_profile', methods: ['POST'])]
     public function saveChordProfile(
         Song $song,
@@ -232,6 +326,17 @@ final class SongLabController extends AbstractController
         return $this->json(['ok' => true, 'profile' => $profile]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/settings (name: app_song_chordslab_settings)
+     *
+     * Enregistre les réglages du morceau (capo, signature, profil d'accords ;
+     * jeton CSRF requis) et répond en JSON si le client demande du JSON.
+     * Éditeur requis.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champs capo, time_signature, chord_analysis_level + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/chords/settings', name: 'app_song_chordslab_settings', methods: ['POST'])]
     public function saveChordSettings(
         Song $song,
@@ -285,6 +390,20 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/beat/{beatId} (name: app_song_chordslab_beat_override)
+     *
+     * Pose (ou réinitialise avec '.') une surcharge manuelle d'accord sur le
+     * beat donné pour le profil courant (payload JSON chord + jeton CSRF) ;
+     * crée l'événement d'accord s'il n'existe pas. 404 si le beat n'appartient
+     * pas au morceau, 422 si l'accord est invalide. Éditeur requis.
+     *
+     * @param Song                        $song     Morceau concerné (paramètre de route)
+     * @param int                         $beatId   Identifiant du beat (paramètre de route)
+     * @param Request                     $request  Requête HTTP (payload JSON chord/profile + jeton CSRF)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     * @param EntityManagerInterface      $em       Entity manager Doctrine (persist + flush)
+     */
     #[Route('/chords/beat/{beatId}', name: 'app_song_chordslab_beat_override', requirements: ['beatId' => '\d+'], methods: ['POST'])]
     public function saveChordAtBeat(
         Song $song,
@@ -368,6 +487,20 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/event/{eventId} (name: app_song_chordslab_event)
+     *
+     * Pose une surcharge manuelle d'accord sur un événement d'accord
+     * existant (payload JSON chord + jeton CSRF) ; 404 si l'événement
+     * n'appartient pas au morceau, 422 si l'accord est invalide.
+     * Éditeur requis.
+     *
+     * @param Song                        $song     Morceau concerné (paramètre de route)
+     * @param int                         $eventId  Identifiant de l'événement d'accord (paramètre de route)
+     * @param Request                     $request  Requête HTTP (payload JSON chord + jeton CSRF)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     * @param EntityManagerInterface      $em       Entity manager Doctrine (flush)
+     */
     #[Route('/chords/event/{eventId}', name: 'app_song_chordslab_event', requirements: ['eventId' => '\d+'], methods: ['POST'])]
     public function saveChordOverride(
         Song $song,
@@ -413,6 +546,17 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/chords/reset (name: app_song_chordslab_reset)
+     *
+     * Réinitialise toutes les surcharges manuelles d'accords du profil
+     * courant du morceau (jeton CSRF requis). Éditeur requis.
+     *
+     * @param Song                        $song     Morceau concerné (paramètre de route)
+     * @param Request                     $request  Requête HTTP (jeton CSRF)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     * @param EntityManagerInterface      $em       Entity manager Doctrine (flush)
+     */
     #[Route('/chords/reset', name: 'app_song_chordslab_reset', methods: ['POST'])]
     public function resetChordOverrides(
         Song $song,
@@ -443,6 +587,21 @@ final class SongLabController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /song/{id}/lab/lyrics (name: app_song_lyricslab)
+     *
+     * Page LyricsLab : paroles alignées du morceau (événements lyric), accords
+     * et beats du profil courant, mixage des stems et état de la lecture ;
+     * exige que les accords soient terminés (workflow can_lyrics).
+     * Éditeur requis.
+     *
+     * @param Song                        $song     Morceau concerné (paramètre de route converti par Doctrine)
+     * @param SongWorkflowState           $workflow Service d'état du workflow (can_lyrics)
+     * @param Request                     $request  Requête HTTP
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     * @param UserSongStemMixRepository   $mixes    Repository des mixages de stems
+     * @param SongStemPlaybackStorage     $playback Stockage de lecture des stems
+     */
 #[Route('/lyrics', name: 'app_song_lyricslab', methods: ['GET'])]
 public function lyrics(
     Song $song,
@@ -482,6 +641,16 @@ public function lyrics(
     ]);
 }
 
+    /**
+     * POST /song/{id}/lab/lyrics/source (name: app_song_lyricslab_source)
+     *
+     * Enregistre le texte source des paroles du morceau (payload JSON 'text'
+     * + jeton CSRF). Éditeur requis.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (payload JSON text + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
 #[Route('/lyrics/source', name: 'app_song_lyricslab_source', methods: ['POST'])]
 public function saveLyricsSource(Song $song,Request $request,EntityManagerInterface $em): JsonResponse
 {
@@ -490,6 +659,18 @@ public function saveLyricsSource(Song $song,Request $request,EntityManagerInterf
     $song->setLyricsSourceText((string)($payload['text']??''));$em->flush();return $this->json(['ok'=>true]);
 }
 
+    /**
+     * POST /song/{id}/lab/lyrics/analyze (name: app_song_lyricslab_analyze)
+     *
+     * Lance le job d'alignement des paroles (mode 'align') après avoir
+     * éventuellement enregistré le texte source posté (jeton CSRF requis) ;
+     * refuse si un job paroles est déjà en cours. Éditeur requis.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (champ lyrics_source + jeton CSRF)
+     * @param \App\Service\SongLyricsJobService $jobs Service de jobs de paroles (mise en file)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
 #[Route('/lyrics/analyze', name: 'app_song_lyricslab_analyze', methods: ['POST'])]
 public function analyzeLyrics(
     Song $song,
@@ -526,6 +707,17 @@ public function analyzeLyrics(
 }
 
 
+    /**
+     * POST /song/{id}/lab/lyrics/extract (name: app_song_lyricslab_extract)
+     *
+     * Lance le job d'extraction des paroles depuis l'audio (mode 'extract',
+     * jeton CSRF requis) ; refuse si un job paroles est déjà en cours.
+     * Éditeur requis.
+     *
+     * @param Song                   $song    Morceau concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (jeton CSRF)
+     * @param \App\Service\SongLyricsJobService $jobs Service de jobs de paroles (mise en file)
+     */
 #[Route('/lyrics/extract', name: 'app_song_lyricslab_extract', methods: ['POST'])]
 public function extractLyrics(
     Song $song,
@@ -564,6 +756,16 @@ public function extractLyrics(
     ]);
 }
 
+    /**
+     * GET /song/{id}/lab/lyrics/status (name: app_song_lyricslab_status)
+     *
+     * Renvoie le statut du dernier job de paroles du morceau (statut,
+     * progression, mode align/extract, tailles de texte) ou {"status": "none"}.
+     * Éditeur requis.
+     *
+     * @param Song                   $song  Morceau concerné (paramètre de route)
+     * @param \App\Service\SongLyricsJobService $jobs Service de jobs de paroles (dernier job)
+     */
 #[Route('/lyrics/status', name: 'app_song_lyricslab_status', methods: ['GET'])]
 public function lyricsStatus(Song $song,\App\Service\SongLyricsJobService $jobs): JsonResponse
 {
@@ -582,6 +784,20 @@ public function lyricsStatus(Song $song,\App\Service\SongLyricsJobService $jobs)
     ]);
 }
 
+    /**
+     * POST /song/{id}/lab/lyrics/word/{eventId} (name: app_song_lyricslab_word)
+     *
+     * Corrige manuellement le texte d'un mot (événement lyric) du morceau
+     * (payload JSON 'text' limité à 80 caractères + jeton CSRF) ;
+     * 404 si l'événement n'appartient pas au morceau, 422 si le texte est invalide.
+     * Éditeur requis.
+     *
+     * @param Song                        $song    Morceau concerné (paramètre de route)
+     * @param int                         $eventId Identifiant de l'événement lyric (paramètre de route)
+     * @param Request                     $request Requête HTTP (payload JSON text + jeton CSRF)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     * @param EntityManagerInterface      $em      Entity manager Doctrine (flush)
+     */
 #[Route('/lyrics/word/{eventId}', name: 'app_song_lyricslab_word', requirements: ['eventId'=>'\\d+'], methods: ['POST'])]
 public function saveLyricsWord(Song $song,int $eventId,Request $request,SongTimelineEventRepository $timeline,EntityManagerInterface $em): JsonResponse
 {
@@ -595,6 +811,16 @@ public function saveLyricsWord(Song $song,int $eventId,Request $request,SongTime
     return $this->json(['ok'=>true,'override'=>$event->getOverrideValue(),'effective'=>$event->getEffectiveValue()]);
 }
 
+    /**
+     * GET /song/{id}/lab/publication (name: app_song_publication_lab)
+     *
+     * Page de publication du morceau dans le lab ; exige que les paroles
+     * soient terminées (workflow can_publish). Éditeur requis.
+     *
+     * @param Song              $song     Morceau concerné (paramètre de route converti par Doctrine)
+     * @param SongWorkflowState $workflow Service d'état du workflow (can_publish)
+     * @param Request           $request  Requête HTTP
+     */
     #[Route('/publication', name: 'app_song_publication_lab', methods: ['GET'])]
     public function publication(Song $song, SongWorkflowState $workflow, Request $request): Response
     {

@@ -11,6 +11,23 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Commande console « ezscore:admin-mail-sync ».
+ *
+ * Synchronise les destinataires admin/error (clés EZSCORE_ADMIN_*, ADMIN_*,
+ * ERROR_* et dérivés) du fichier .env.local vers l'adresse e-mail du compte
+ * admin first-run résolu par AdminRecipientResolver. Les clés existantes sont
+ * remplacées en place, les clés principales absentes sont ajoutées en fin de
+ * fichier.
+ *
+ * Aucun argument ni option.
+ *
+ * Exemple d'appel :
+ *   php bin/console ezscore:admin-mail-sync
+ *
+ * Code retour : 0 (ADMIN_MAIL_SYNC_OK) après écriture, 1 si l'adresse admin
+ * résolue est invalide.
+ */
 #[AsCommand(name: 'ezscore:admin-mail-sync', description: 'Synchronise les destinataires admin/error vers le compte admin first-run.')]
 final class AdminMailSyncCommand extends Command
 {
@@ -19,6 +36,14 @@ final class AdminMailSyncCommand extends Command
         #[Autowire('%kernel.project_dir%')] private readonly string $projectDir,
     ) { parent::__construct(); }
 
+    /**
+     * Exécute la synchronisation : valide l'adresse admin résolue, puis
+     * réécrit .env.local avec cette adresse pour chaque clé de destinataire
+     * connue.
+     *
+     * @return int Command::SUCCESS si l'écriture a réussi, Command::FAILURE si
+     *             l'adresse admin résolue n'est pas une adresse e-mail valide
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $admin = $this->adminRecipient->resolve();

@@ -14,6 +14,20 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Recherche et import des paroles via l'API Lyrics.ovh
+ * (préfixe /song/{id}/lab/lyrics/ovh).
+ *
+ * API JSON réservée aux éditeurs du morceau (SongAccessPolicy, jeton CSRF
+ * requis) : autocomplétion rapide, recherche de paroles (avec contexte
+ * artiste/titre du morceau) et import des paroles trouvées, archivées comme
+ * nouvelle révision de l'historique des paroles.
+ *
+ * Dépendances clés : SongAccessPolicy, LyricsOvhClient,
+ * LyricsSourceHistoryService.
+ *
+ * Routes principales : POST /autocomplete, /search, /import.
+ */
 #[Route('/song/{id}/lab/lyrics/ovh', requirements: ['id' => '\\d+'])]
 final class LyricsOvhController extends AbstractController
 {
@@ -22,6 +36,17 @@ final class LyricsOvhController extends AbstractController
     }
 
 
+    /**
+     * POST /song/{id}/lab/lyrics/ovh/autocomplete (name: app_song_lyrics_ovh_autocomplete)
+     *
+     * Suggestions d'autocomplétion rapides (LyricsOvhClient::suggestFast,
+     * 6 résultats) pour la requête saisie (2..180 caractères) ; renvoie
+     * une liste vide si la requête est trop courte. Jeton CSRF requis.
+     *
+     * @param Song            $song    Morceau concerné (paramètre de route converti par Doctrine)
+     * @param Request         $request Requête HTTP (payload JSON query + jeton CSRF)
+     * @param LyricsOvhClient $client  Client de l'API Lyrics.ovh
+     */
     #[Route('/autocomplete', name: 'app_song_lyrics_ovh_autocomplete', methods: ['POST'])]
     public function autocomplete(Song $song, Request $request, LyricsOvhClient $client): JsonResponse
     {
@@ -46,6 +71,17 @@ final class LyricsOvhController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/lyrics/ovh/search (name: app_song_lyrics_ovh_search)
+     *
+     * Recherche de paroles via LyricsOvhClient::search (8 résultats) avec
+     * le contexte artiste/titre du morceau ; 422 si la requête est vide ou
+     * trop longue. Jeton CSRF requis.
+     *
+     * @param Song            $song    Morceau concerné (paramètre de route)
+     * @param Request         $request Requête HTTP (payload JSON query + jeton CSRF)
+     * @param LyricsOvhClient $client  Client de l'API Lyrics.ovh
+     */
     #[Route('/search', name: 'app_song_lyrics_ovh_search', methods: ['POST'])]
     public function search(Song $song, Request $request, LyricsOvhClient $client): JsonResponse
     {
@@ -75,6 +111,20 @@ final class LyricsOvhController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/lab/lyrics/ovh/import (name: app_song_lyrics_ovh_import)
+     *
+     * Importe les paroles trouvées sur Lyrics.ovh pour le couple
+     * artist/title fourni : archive la version courante si elle a changé,
+     * puis enregistre les paroles comme nouvelle révision (source
+     * 'lyrics_ovh'). 404 si aucune parole n'est trouvée, 422 si les entrées
+     * sont invalides. Jeton CSRF requis.
+     *
+     * @param Song                       $song    Morceau concerné (paramètre de route)
+     * @param Request                    $request Requête HTTP (payload JSON artist/title + jeton CSRF)
+     * @param LyricsOvhClient            $client  Client de l'API Lyrics.ovh (fetchLyrics)
+     * @param LyricsSourceHistoryService $history Service d'historique des paroles
+     */
     #[Route('/import', name: 'app_song_lyrics_ovh_import', methods: ['POST'])]
     public function import(
         Song $song,

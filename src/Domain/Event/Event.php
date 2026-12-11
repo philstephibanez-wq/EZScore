@@ -14,6 +14,13 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'IDX_EVENT_CREATED_BY', columns: ['created_by'])]
 #[ORM\Index(name: 'IDX_EVENT_GROUP', columns: ['group_id'])]
 #[ORM\Index(name: 'IDX_EVENT_PLAYLIST', columns: ['playlist_id'])]
+/**
+ * Événement (session karaoké) planifié par un utilisateur.
+ *
+ * Table associée : events (index sur starts_at, created_by, group_id, playlist_id).
+ * Relations : ManyToOne vers User créateur (CASCADE), UserGroup et Playlist facultatifs (SET NULL).
+ * Une session n'est validable (validate()) que si un groupe ET une playlist sont renseignés.
+ */
 final class Event
 {
     #[ORM\Id]
@@ -22,6 +29,7 @@ final class Event
     private ?int $id = null;
 
     #[ORM\Column(length: 32, enumType: EventType::class)]
+/** Type d'événement (pour l'instant uniquement des sessions). */
     private EventType $type = EventType::Session;
 
     #[ORM\Column(length: 180)]
@@ -40,18 +48,22 @@ final class Event
     #[ORM\Column(length: 255, nullable: true)]
     private ?string $location = null;
 #[ORM\Column(length: 16, enumType: EventStatus::class)]
+/** Cycle de vie : draft, validated, scheduled, cancelled, completed. */
     private EventStatus $status = EventStatus::Draft;
 
+/** Créateur de l'événement (created_by, onDelete CASCADE). */
     #[ORM\ManyToOne(targetEntity: User::class)]
     #[ORM\JoinColumn(name: 'created_by', nullable: false, onDelete: 'CASCADE')]
     private User $createdBy;
 
     #[ORM\ManyToOne(targetEntity: UserGroup::class)]
     #[ORM\JoinColumn(name: 'group_id', nullable: true, onDelete: 'SET NULL')]
+/** Groupe associé à la session (SET NULL si le groupe est supprimé). */
     private ?UserGroup $group = null;
 
     #[ORM\ManyToOne(targetEntity: Playlist::class)]
     #[ORM\JoinColumn(name: 'playlist_id', nullable: true, onDelete: 'SET NULL')]
+/** Playlist associée à la session (SET NULL si la playlist est supprimée). */
     private ?Playlist $playlist = null;
 
     #[ORM\Column]
@@ -97,6 +109,10 @@ final class Event
     public function getUpdatedAt(): \DateTimeImmutable { return $this->updatedAt; }
     public function getValidatedAt(): ?\DateTimeImmutable { return $this->validatedAt; }
 
+/**
+ * Passe l'événement à l'état validated et renseigne validatedAt.
+ * @throws \LogicException si le groupe ou la playlist manque.
+ */
     public function validate(): self
     {
         if ($this->group === null || $this->playlist === null) {

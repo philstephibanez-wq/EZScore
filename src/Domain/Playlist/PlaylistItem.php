@@ -15,6 +15,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'IDX_PLAYLIST_ITEM_SONG', columns: ['song_id'])]
 #[ORM\Index(name: 'IDX_PLAYLIST_ITEM_ADDED_BY', columns: ['added_by'])]
 #[ORM\Index(name: 'IDX_PLAYLIST_ITEM_POSITION', columns: ['playlist_id', 'position'])]
+/**
+ * Morceau ajouté à une playlist, à une position donnée.
+ *
+ * Table associée : playlist_items, contrainte d'unicité (playlist_id, song_id) : un morceau n'apparaît qu'une fois par playlist.
+ * Relations : ManyToOne vers Playlist et Song (CASCADE), addedBy en SET NULL.
+ */
 final class PlaylistItem
 {
     #[ORM\Id]
@@ -35,6 +41,7 @@ final class PlaylistItem
     private ?User $addedBy;
 
     #[ORM\Column]
+/** Position du morceau dans la playlist (>= 0, index sur playlist_id + position). */
     private int $position;
 
     #[ORM\Column]
@@ -56,6 +63,10 @@ final class PlaylistItem
     public function getPosition(): int { return $this->position; }
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
 
+    /**
+     * Définit la position dans la playlist.
+     * @throws \InvalidArgumentException si la position est négative.
+     */
     public function setPosition(int $position): self
     {
         if ($position < 0) {

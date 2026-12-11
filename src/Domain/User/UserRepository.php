@@ -7,6 +7,9 @@ namespace App\Domain\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
+/**
+ * Repository Doctrine des User (table users) : recherche par e-mail, Google, jeton d'activation et statistiques.
+ */
 final class UserRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
@@ -14,6 +17,7 @@ final class UserRepository extends ServiceEntityRepository
         parent::__construct($registry, User::class);
     }
 
+    /** Nombre total de comptes utilisateur. */
     public function countAll(): int
     {
         return (int) $this->createQueryBuilder('u')
@@ -22,6 +26,7 @@ final class UserRepository extends ServiceEntityRepository
             ->getSingleScalarResult();
     }
 
+    /** Nombre d'administrateurs actifs (au moins un requis pour la configuration initiale). */
     public function countActiveAdmins(): int
     {
         $activeUsers = $this->findBy(['active' => true]);
@@ -32,6 +37,7 @@ final class UserRepository extends ServiceEntityRepository
         ));
     }
 
+    /** Retourne le premier compte créé ayant le rôle ROLE_ADMIN (admin initial), ou null. */
     public function findFirstCreatedAdmin(): ?User
     {
         foreach ($this->findBy([], ['id' => 'ASC']) as $user) {
@@ -43,11 +49,16 @@ final class UserRepository extends ServiceEntityRepository
         return null;
     }
 
+    /** Retourne l'utilisateur associé à ce 'sub' Google (connexion OAuth), ou null. */
     public function findByGoogleSub(string $sub): ?User
     {
         return $this->findOneBy(['googleSub' => $sub]);
     }
 
+    /**
+     * Retourne l'utilisateur correspondant au jeton d'activation brut (comparé via son hash SHA-256).
+     * Retourne null si le jeton n'a pas le format SHA-256 hexadécimal attendu.
+     */
     public function findByActivationToken(string $rawToken): ?User
     {
         if (!preg_match('/^[a-f0-9]{64}$/', $rawToken)) {

@@ -24,11 +24,42 @@ use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Séparation en stems (pistes) d'un morceau (préfixe /song/{id}/stems).
+ *
+ * Page de suivi de la séparation audio (dernier job, progression,
+ * manifeste des stems, disponibilité du worker), lancement de la génération
+ * des stems, enregistrement du mixage de l'utilisateur, construction des
+ * proxys de lecture Opus, consultation/téléchargement du journal, et
+ * lecture des fichiers audio (stem WAV, proxy Opus, audio original).
+ * Toutes les routes sont réservées aux éditeurs du morceau.
+ *
+ * Dépendances clés : SongAccessPolicy, SongStemJobService, SongStemStorage,
+ * SongStemPlaybackStorage, AnalysisCapabilityState,
+ * UserSongStemMixRepository, EntityManagerInterface, TranslatorInterface.
+ *
+ * Routes principales : GET '' (app_song_stems), POST /generate, /mix,
+ * /playback/build, GET /log, /log/download, /playback/{name}, /original, /audio/{name}.
+ */
 #[Route('/song/{id}/stems', requirements: ['id' => '\d+'])]
 final class SongStemController extends AbstractController
 {
     public function __construct(private readonly SongAccessPolicy $songAccess) {}
 
+    /**
+     * GET /song/{id}/stems (name: app_song_stems)
+     *
+     * Page de suivi de la séparation en stems du morceau : dernier job
+     * (actif ou non), progression, manifeste, état du worker d'analyse,
+     * mixage de l'utilisateur et état de la lecture. Éditeur requis.
+     *
+     * @param Song                       $song        Morceau concerné (paramètre de route converti par Doctrine)
+     * @param SongStemJobService         $jobs        Service de jobs de stems (dernier job)
+     * @param SongStemStorage            $storage     Stockage des stems (progression, manifeste)
+     * @param AnalysisCapabilityState  $workerState État de disponibilité du worker d'analyse
+     * @param UserSongStemMixRepository $mixes      Repository des mixages de l'utilisateur
+     * @param SongStemPlaybackStorage  $playback    Stockage de lecture (état de la lecture)
+     */
     #[Route('', name: 'app_song_stems', methods: ['GET'])]
     public function show(
         Song $song,
@@ -67,6 +98,18 @@ final class SongStemController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/stems/generate (name: app_song_stems_generate)
+     *
+     * Lance la génération des stems du morceau (job mis en file, option
+     * 'force') ; jeton CSRF requis, worker en ligne et audio présent exigés.
+     * Éditeur requis.
+     *
+     * @param Song                      $song        Morceau concerné (paramètre de route)
+     * @param Request                   $request     Requête HTTP (champ force + jeton CSRF)
+     * @param SongStemJobService        $jobs        Service de jobs de stems (mise en file)
+     * @param AnalysisCapabilityState   $workerState État de disponibilité du worker
+     */
     #[Route('/generate', name: 'app_song_stems_generate', methods: ['POST'])]
     public function generate(
         Song $song,
@@ -114,6 +157,17 @@ final class SongStemController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/stems/mix (name: app_song_stems_mix)
+     *
+     * Enregistre le mixage des stems de l'utilisateur pour le morceau
+     * (payload JSON 'settings' nettoyé + jeton CSRF). Éditeur requis.
+     *
+     * @param Song                       $song    Morceau concerné (paramètre de route)
+     * @param Request                    $request Requête HTTP (payload JSON settings + jeton CSRF)
+     * @param UserSongStemMixRepository  $mixes   Repository des mixages de l'utilisateur
+     * @param EntityManagerInterface     $em      Entity manager Doctrine (persist + flush)
+     */
     #[Route('/mix', name: 'app_song_stems_mix', methods: ['POST'])]
     public function saveMix(
         Song $song,
@@ -151,6 +205,20 @@ final class SongStemController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/stems/playback/build (name: app_song_stems_playback_build)
+     *
+     * Lance la construction des proxys de lecture Opus à partir des stems
+     * (job en file, sans forcer) ; jeton CSRF requis, worker en ligne et stems
+     * complets exigés. Éditeur requis.
+     *
+     * @param Song                      $song        Morceau concerné (paramètre de route)
+     * @param Request                   $request     Requête HTTP (jeton CSRF)
+     * @param SongStemJobService        $jobs        Service de jobs de stems (mise en file)
+     * @param AnalysisCapabilityState   $workerState État de disponibilité du worker
+     * @param SongStemStorage           $storage     Stockage des stems (vérification du manifeste)
+     * @param TranslatorInterface       $translator  Traducteur des messages flash
+     */
     #[Route('/playback/build', name: 'app_song_stems_playback_build', methods: ['POST'])]
     public function buildPlayback(
         Song $song,
@@ -198,6 +266,16 @@ final class SongStemController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /song/{id}/stems/log (name: app_song_stems_log)
+     *
+     * Renvoie en JSON la fin du journal du job de stems, sa progression et
+     * l'état courant (job, manifeste). Éditeur requis.
+     *
+     * @param Song               $song    Morceau concerné (paramètre de route)
+     * @param SongStemStorage    $storage Stockage des stems (journal, progression)
+     * @param SongStemJobService $jobs    Service de jobs de stems (dernier job)
+     */
     #[Route('/log', name: 'app_song_stems_log', methods: ['GET'])]
     public function log(
         Song $song,
@@ -219,6 +297,15 @@ final class SongStemController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /song/{id}/stems/log/download (name: app_song_stems_log_download)
+     *
+     * Télécharge le fichier journal complet de la séparation en stems
+     * (pièce jointe text/plain) ; 404 s'il n'existe pas. Éditeur requis.
+     *
+     * @param Song            $song    Morceau concerné (paramètre de route)
+     * @param SongStemStorage $storage Stockage des stems (chemin du journal)
+     */
     #[Route('/log/download', name: 'app_song_stems_log_download', methods: ['GET'])]
     public function downloadLog(
         Song $song,
@@ -241,6 +328,16 @@ final class SongStemController extends AbstractController
         return $response;
     }
 
+    /**
+     * GET /song/{id}/stems/playback/{name} (name: app_song_stems_playback_audio)
+     *
+     * Sert le proxy de lecture Opus de la piste demandée (audio/ogg, avec
+     * support Range) ; 404 si la piste n'existe pas. Éditeur requis.
+     *
+     * @param Song                    $song     Morceau concerné (paramètre de route)
+     * @param string                  $name     Nom de la piste (paramètre de route)
+     * @param SongStemPlaybackStorage $playback Stockage de lecture (chemin du média)
+     */
     #[Route('/playback/{name}', name: 'app_song_stems_playback_audio', methods: ['GET'])]
     public function playbackAudio(
         Song $song,
@@ -270,6 +367,15 @@ final class SongStemController extends AbstractController
         return $response;
     }
 
+    /**
+     * GET /song/{id}/stems/original (name: app_song_stems_original_audio)
+     *
+     * Sert le fichier audio original du morceau (avec support Range) ;
+     * 404 si le fichier est absent ou vide. Éditeur requis.
+     *
+     * @param Song            $song    Morceau concerné (paramètre de route)
+     * @param SongStemStorage $storage Stockage des stems (chemin de la source audio)
+     */
     #[Route('/original', name: 'app_song_stems_original_audio', methods: ['GET'])]
     public function originalAudio(
         Song $song,
@@ -298,6 +404,16 @@ final class SongStemController extends AbstractController
         return $response;
     }
 
+    /**
+     * GET /song/{id}/stems/audio/{name} (name: app_song_stem_audio)
+     *
+     * Sert le fichier WAV du stem demandé (audio/wav) ; 404 si la piste
+     * n'existe pas. Éditeur requis.
+     *
+     * @param Song            $song    Morceau concerné (paramètre de route)
+     * @param string          $name    Nom du stem (paramètre de route)
+     * @param SongStemStorage $storage Stockage des stems (chemin du fichier WAV)
+     */
     #[Route('/audio/{name}', name: 'app_song_stem_audio', methods: ['GET'])]
     public function audio(
         Song $song,

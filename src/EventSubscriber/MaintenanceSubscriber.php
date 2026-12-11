@@ -15,6 +15,14 @@ use Twig\Environment;
  * Mode maintenance intégré : si var/maintenance.on existe, toute requête reçoit
  * la page de maintenance (templates/maintenance/index.html.twig) en 503.
  * Le site reste servi par le même FrankenPHP — aucun swap de serveur.
+ *
+ * Événement écouté : KernelEvents::REQUEST, priorité 1024 (tout premier,
+ * avant sécurité et routage métier).
+ *
+ * Rôle : si le drapeau var/maintenance.{local|prod}.on existe selon l'hôte
+ * (127.0.0.1/localhost ou domaine public), répond 503 avec la page de
+ * maintenance et les en-têtes Retry-After: 120 / Cache-Control: noindex,
+ * no-store. Les requêtes /health restent toujours servies pour le monitoring.
  */
 #[AsEventListener(event: KernelEvents::REQUEST, priority: 1024)]
 final class MaintenanceSubscriber

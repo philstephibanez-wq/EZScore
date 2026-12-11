@@ -7,6 +7,14 @@ namespace App\Service;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 
+/**
+ * Stockage des imports de catalogue : audio (validation extension/MIME,
+ * déduplication par SHA-256 sous var/storage/audio), pochettes
+ * (public/uploads/covers) et archivage JSONL de l'historique audio par
+ * morceau.
+ *
+ * Dépendances clés : projectDir (kernel.project_dir).
+ */
 final class SongImportStorage
 {
     /**
@@ -29,6 +37,9 @@ final class SongImportStorage
         'image/webp',
     ];
 
+    /**
+     * @param string $projectDir Répertoire racine du projet.
+     */
     public function __construct(
         #[Autowire('%kernel.project_dir%')]
         private readonly string $projectDir,
@@ -95,6 +106,15 @@ final class SongImportStorage
         ];
     }
 
+    /**
+     * Stocke la pochette d'un morceau (jpeg/png/webp) et retourne son URL
+     * relative publique.
+     *
+     * @param UploadedFile|null $file Fichier envoyé, null si aucun.
+     * @return string|null URL relative (ex. /uploads/covers/...), null sans fichier.
+     * @throws \InvalidArgumentException Si le fichier est invalide ou d'un format
+     *                                    non autorisé.
+     */
     public function storeCover(?UploadedFile $file): ?string
     {
         if (!$file instanceof UploadedFile) {

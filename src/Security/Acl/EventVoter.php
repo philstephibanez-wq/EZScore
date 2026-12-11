@@ -13,13 +13,31 @@ use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\AccessDecisionManagerInterface;
 use Symfony\Component\Security\Core\Authorization\Voter\Voter;
 
+/**
+ * Voter d'autorisation sur les événements (Event).
+ *
+ * Rôle dans la chaîne de sécurité : décide des privilèges EVENT_VIEW,
+ * EVENT_MANAGE et EVENT_INVITE. L'administrateur (ROLE_ADMIN) est toujours
+ * accepté ; sinon le créateur de l'événement est prioritaire, puis les
+ * participants et les membres du groupe associé selon le privilège demandé.
+ */
 final class EventVoter extends Voter
 {
+    /**
+     * Constructeur du voter.
+     *
+     * @param EntityManagerInterface         $em                   Entity manager pour les requêtes d'appartenance
+     * @param AccessDecisionManagerInterface $accessDecisionManager Décideur d'accès (vérification ROLE_ADMIN)
+     */
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly AccessDecisionManagerInterface $accessDecisionManager,
     ) {}
 
+    /**
+     * Accepte les attributs EVENT_VIEW, EVENT_MANAGE et EVENT_INVITE
+     * appliqués à une entité Event.
+     */
     protected function supports(string $attribute, mixed $subject): bool
     {
         return $subject instanceof Event && in_array($attribute, [
@@ -29,6 +47,12 @@ final class EventVoter extends Voter
         ], true);
     }
 
+    /**
+     * Évalue le privilège demandé sur l'événement :
+     * - EVENT_VIEW : créateur, participant ou membre du groupe lié ;
+     * - EVENT_MANAGE / EVENT_INVITE : créateur ou membre owner/manager du
+     *   groupe lié.
+     */
     protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token): bool
     {
         if (!$subject instanceof Event) return false;

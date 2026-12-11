@@ -11,6 +11,17 @@ use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
+/**
+ * Subscriber de contrôle d'accès des utilisateurs « display ».
+ *
+ * Événement écouté : KernelEvents::REQUEST, priorité -20 (s'exécute tard,
+ * après la résolution de la route et la sécurité).
+ *
+ * Rôle : si l'utilisateur connecté possède le rôle ROLE_DISPLAY, toute
+ * navigation hors des routes d'affichage autorisées (constante ALLOWED_ROUTES)
+ * est redirigée vers app_live_display_home. Les autres utilisateurs ne sont
+ * pas concernés.
+ */
 final class DisplayUserGateSubscriber implements EventSubscriberInterface
 {
     private const ALLOWED_ROUTES = [

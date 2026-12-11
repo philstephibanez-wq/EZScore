@@ -19,9 +19,38 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Gestion des utilisateurs par l'administration (préfixe /admin/users).
+ *
+ * Liste paginée/filtrable des comptes (recherche, lettre, rôle, statut
+ * actif, lien Google, langue) et actions de gestion : création, mise à
+ * jour (nom, e-mail, rôle, langue, actif, mot de passe), renvoi de
+ * l'e-mail d'activation, vérification manuelle de l'e-mail et suppression.
+ * Toutes les actions POST sont protégées par jeton CSRF.
+ *
+ * Dépendances clés : UserRepository, UserManager, UserDeletionService,
+ * RegistrationService, RegistrationMailer, ListPagination, TranslatorInterface.
+ *
+ * Routes principales : GET|POST /admin/users (admin_users),
+ * POST /admin/users/{id}/update, /activation/resend, /activation/verify, /delete.
+ */
 #[Route('/admin/users')]
 final class AdminUserController extends AbstractController
 {
+    /**
+     * GET|POST /admin/users (name: admin_users)
+     *
+     * GET : affiche la liste paginée des utilisateurs avec filtres (texte,
+     * lettre initiale, rôle, actif/inactif, compte Google lié ou local, langue).
+     * POST : crée un nouvel utilisateur après validation (unicité e-mail,
+     * longueur du mot de passe, langue supportée) et jeton CSRF, puis
+     * redirige vers la liste.
+     *
+     * @param Request         $request    Requête HTTP (filtres en GET, formulaire de création en POST)
+     * @param UserRepository  $users      Repository des utilisateurs (recherche et filtres)
+     * @param UserManager     $manager    Service de création/mise à jour des comptes
+     * @param ListPagination  $pagination Service de pagination et filtres de liste
+     */
     #[Route('', name: 'admin_users', methods: ['GET', 'POST'])]
     public function index(
         Request $request,
@@ -110,6 +139,20 @@ final class AdminUserController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /admin/users/{id}/update (name: admin_user_update)
+     *
+     * Met à jour un compte (nom, e-mail, rôle, langue, statut actif, mot de
+     * passe facultatif) après validation et jeton CSRF. Interdit de
+     * désactiver ou rétrograder le dernier administrateur actif. Si
+     * l'administrateur se modifie lui-même, sa locale de session est
+     * synchronisée.
+     *
+     * @param User           $user    Utilisateur ciblé (paramètre de route converti par Doctrine)
+     * @param Request        $request Requête HTTP (formulaire + jeton CSRF + filtres de liste à conserver)
+     * @param UserRepository $users   Repository des utilisateurs (unicité e-mail, compte des admins actifs)
+     * @param UserManager    $manager Service de mise à jour du compte
+     */
     #[Route('/{id}/update', name: 'admin_user_update', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function update(User $user, Request $request, UserRepository $users, UserManager $manager): Response
     {
@@ -163,6 +206,18 @@ final class AdminUserController extends AbstractController
         return $this->redirectToRoute('admin_users', $this->returnFilters($request));
     }
 
+    /**
+     * POST /admin/users/{id}/activation/resend (name: admin_user_activation_resend)
+     *
+     * Renouvelle et renvoie l'e-mail d'activation d'un compte non vérifié
+     * (jeton CSRF requis). Ne fait rien si l'e-mail est déjà vérifié.
+     *
+     * @param User                $user         Utilisateur ciblé (paramètre de route)
+     * @param Request             $request      Requête HTTP (jeton CSRF + filtres de liste)
+     * @param RegistrationService $registration Service de renouvellement du jeton d'activation
+     * @param RegistrationMailer  $mailer       Service d'envoi de l'e-mail d'activation
+     * @param TranslatorInterface $translator   Traducteur des messages flash
+     */
     #[Route('/{id}/activation/resend', name: 'admin_user_activation_resend', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function resendActivation(
         User $user,
@@ -197,6 +252,17 @@ final class AdminUserController extends AbstractController
         return $this->redirectToRoute('admin_users', $this->returnFilters($request));
     }
 
+    /**
+     * POST /admin/users/{id}/activation/verify (name: admin_user_activation_verify)
+     *
+     * Marque manuellement l'e-mail d'un compte comme vérifié (jeton CSRF
+     * requis) et persiste le changement.
+     *
+     * @param User                   $user       Utilisateur ciblé (paramètre de route)
+     * @param Request                $request    Requête HTTP (jeton CSRF + filtres de liste)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{id}/activation/verify', name: 'admin_user_activation_verify', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function verifyEmailManually(
         User $user,
@@ -220,6 +286,16 @@ final class AdminUserController extends AbstractController
         return $this->redirectToRoute('admin_users', $this->returnFilters($request));
     }
 
+    /**
+     * POST /admin/users/{id}/delete (name: admin_user_delete)
+     *
+     * Supprime un compte via UserDeletionService (jeton CSRF requis) ;
+     * les erreurs métier (DomainException) sont remontées en message flash.
+     *
+     * @param User                $user     Utilisateur à supprimer (paramètre de route)
+     * @param Request             $request  Requête HTTP (jeton CSRF + filtres de liste)
+     * @param UserDeletionService $deletion Service de suppression d'un compte
+     */
     #[Route('/{id}/delete', name: 'admin_user_delete', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function delete(User $user, Request $request, UserDeletionService $deletion): Response
     {

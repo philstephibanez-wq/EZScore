@@ -11,6 +11,18 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
+/**
+ * Subscriber de fixation de la locale de la requête.
+ *
+ * Événement écouté : KernelEvents::REQUEST, priorité 16 (avant le
+ * traitement métier, après les listeners de plus haute priorité comme
+ * le pare-feu).
+ *
+ * Rôle : applique la locale de la route (_locale) si présente, sinon celle
+ * de l'utilisateur connecté, sinon celle mémorisée en session, sinon la
+ * locale par défaut du kernel. Toute locale non supportée lève une
+ * LogicException.
+ */
 final class LocaleSubscriber implements EventSubscriberInterface
 {
     public function __construct(

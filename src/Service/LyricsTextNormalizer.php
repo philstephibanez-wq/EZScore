@@ -3,6 +3,11 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+/**
+ * Normalisation des paroles importées : réparation conservatrice du mojibake
+ * (UTF-8 précédemment décodé en Windows-1252 / ISO-8859-1 / MacRoman),
+ * réparations ciblées Lyrics.ovh et nettoyage typographique final.
+ */
 final class LyricsTextNormalizer
 {
     /**

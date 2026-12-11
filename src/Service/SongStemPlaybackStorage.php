@@ -6,6 +6,13 @@ namespace App\Service;
 
 use App\Domain\Song\Song;
 
+/**
+ * Accès aux lectures (playback) des stems : pistes .opus du run courant,
+ * chemin relatif média et manifeste, avec vérification de disponibilité
+ * complète du set de lecture.
+ *
+ * Dépendances clés : SongStemStorage.
+ */
 final class SongStemPlaybackStorage
 {
     public const TRACKS = [
@@ -19,10 +26,20 @@ final class SongStemPlaybackStorage
         'other',
     ];
 
+    /**
+     * @param SongStemStorage $stems Stockage des stems (run courant).
+     */
     public function __construct(
         private readonly SongStemStorage $stems,
     ) {}
 
+    /**
+     * Chemin absolu de la piste de lecture (.opus) si elle existe et est non vide.
+     *
+     * @param Song $song Morceau concerné.
+     * @param string $track Nom de piste (voir TRACKS).
+     * @return string|null
+     */
     public function playbackPath(Song $song, string $track): ?string
     {
         if (!in_array($track, self::TRACKS, true)) {
@@ -42,6 +59,13 @@ final class SongStemPlaybackStorage
         return is_file($path) && filesize($path) > 0 ? $path : null;
     }
 
+    /**
+     * Chemin relatif média (servi publiquement) de la piste de lecture.
+     *
+     * @param Song $song Morceau concerné.
+     * @param string $track Nom de piste (voir TRACKS).
+     * @return string|null
+     */
     public function mediaRelativePath(Song $song, string $track): ?string
     {
         if (!in_array($track, self::TRACKS, true)) {
@@ -65,6 +89,12 @@ final class SongStemPlaybackStorage
         return $this->playbackPath($song, $track) !== null ? $path : null;
     }
 
+    /**
+     * Manifeste du run de lecture courant.
+     *
+     * @param Song $song Morceau concerné.
+     * @return array|null
+     */
     public function manifest(Song $song): ?array
     {
         $run = $this->currentRunName($song);
@@ -86,6 +116,13 @@ final class SongStemPlaybackStorage
         return is_array($payload) ? $payload : null;
     }
 
+    /**
+     * Indique si toutes les pistes de lecture existent et si le manifeste est
+     * cohérent (codec opus, run courant).
+     *
+     * @param Song $song Morceau concerné.
+     * @return bool
+     */
     public function isReady(Song $song): bool
     {
         foreach (self::TRACKS as $track) {

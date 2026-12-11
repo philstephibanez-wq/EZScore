@@ -7,6 +7,16 @@ Scope is deliberately limited to source separation:
 
 No lyrics, chords, beats, tempo, MIDI, structure or karaoke analysis is executed.
 """
+# Pipeline (détail) :
+#   1. prepare    : normalisation FFmpeg du source en WAV 32 bits flottant ;
+#   2. models     : vérification/téléchargement des poids BS-RoFormer et MelBand ;
+#   3. separation : inférence BS-RoFormer (6 stems) puis MelBand karaoke (lead/backing) ;
+#   4. persist    : copie des stems finaux, manifest.json, publication atomique du
+#                   run-<timestamp> + pointeur current.json, nettoyage des vieux runs.
+# Entrées : --source, --audio-hash, --storage-root, --progress-file, --force, --timeout.
+# Sorties : runs/run-<ts>/*.wav + manifest.json, current.json, fichier de progrès, worker.log.
+# Modèles : BS-RoFormer (bs-roformer-infer) et MelBand-RoFormer karaoke
+#            (melband-roformer-infer), device CUDA par défaut (EZSCORE_STEM_DEVICE).
 
 from __future__ import annotations
 
@@ -42,6 +52,18 @@ FINAL_STEMS = (
 
 
 def _write_json(path: Path, payload: dict) -> None:
+    """Écrit un JSON UTF-8 de façon atomique (temporaire unique + ``os.replace``).
+
+    Backoff exponentiel (8 tentatives, 0.02→0.25 s) en cas de contention ;
+    le fichier temporaire est toujours nettoyé.
+
+    Args:
+        path: chemin du fichier JSON cible.
+        payload: objet sérialisable en JSON.
+
+    Raises:
+        OSError: si le renommage échoue après les 8 tentatives.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex}.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -64,6 +86,14 @@ def _write_json(path: Path, payload: dict) -> None:
 
 
 def _log_perf(log_path: Path, phase: str, seconds: float, **extra: object) -> None:
+    """Ajoute une ligne de performance ``[PERF]`` dans le worker.log.
+
+    Args:
+        log_path: chemin du fichier de log.
+        phase: nom de la phase mesurée.
+        seconds: durée de la phase en secondes.
+        **extra: paires clé=valeur optionnelles ajoutées en suffixe.
+    """
     details = " ".join(f"{key}={value}" for key, value in extra.items())
     suffix = f" {details}" if details else ""
     with log_path.open("a", encoding="utf-8", errors="replace") as log:
@@ -79,6 +109,16 @@ def _progress(
     engine_percent: int | None = None,
     elapsed_seconds: float | None = None,
 ) -> None:
+    """Publie l'état d'avancement (pourcent, stage, message, timestamps) en JSON.
+
+    Args:
+        path: fichier de progrès JSON.
+        percent: pourcentage global (0-100, borné).
+        stage: nom de l'étape courante (prepare, separation, vocals, persist...).
+        message: message lisible par l'utilisateur.
+        engine_percent: pourcentage brut remonté par le moteur, si disponible.
+        elapsed_seconds: temps écoulé depuis le début, si fourni.
+    """
     payload = {
         "percent": max(0, min(100, int(percent))),
         "stage": stage,
@@ -93,6 +133,18 @@ def _progress(
 
 
 def _run(command: list[str], *, label: str, timeout: int, log_path: Path) -> None:
+    """Exécute une commande subprocess en journalisant commande et sortie.
+
+    Args:
+        command: commande et arguments.
+        label: libellé de la commande dans le log.
+        timeout: timeout en secondes.
+        log_path: fichier de log recevant stdout/stderr.
+
+    Raises:
+        RuntimeError: si la commande retourne un code non nul.
+        subprocess.TimeoutExpired: si le timeout est dépassé.
+    """
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -137,6 +189,21 @@ def _run_tracked(
 
     RoFormer/tqdm output is parsed for `NN%`. Between engine updates, a heartbeat
     is persisted with elapsed time. We never fabricate model progress.
+
+    Args:
+        command: commande du modèle à exécuter.
+        label: libellé dans le log.
+        timeout: timeout en secondes (kill du process si dépassé).
+        log_path: fichier de log.
+        progress_path: fichier de progrès JSON.
+        stage: nom d'étape pour la progression.
+        message: message de progression.
+        overall_start: pourcentage global de début de la tâche moteur.
+        overall_end: pourcentage global de fin de la tâche moteur.
+
+    Raises:
+        TimeoutError: si le process dépasse ``timeout`` secondes.
+        RuntimeError: si le process retourne un code non nul.
     """
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
@@ -269,6 +336,14 @@ def _run_tracked(
 
 
 def _which_ffmpeg() -> str:
+    """Retourne le chemin de l'exécutable FFmpeg.
+
+    Returns:
+        str: chemin absolu de ``ffmpeg`` trouvé dans le PATH.
+
+    Raises:
+        RuntimeError: si FFmpeg est introuvable.
+    """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg is required and was not found in PATH.")
@@ -276,6 +351,15 @@ def _which_ffmpeg() -> str:
 
 
 def _module_required(module_name: str, package_label: str) -> None:
+    """Vérifie qu'un module Python requis est importable dans l'environnement.
+
+    Args:
+        module_name: nom du module à trouver (ex. ``bs_roformer``).
+        package_label: nom du paquet à installer en cas d'absence.
+
+    Raises:
+        RuntimeError: si le module est absent.
+    """
     if importlib.util.find_spec(module_name) is None:
         raise RuntimeError(
             f"{package_label} is not installed in this Python environment "
@@ -284,6 +368,18 @@ def _module_required(module_name: str, package_label: str) -> None:
 
 
 def _model_root(env_name: str, fallback: Path | None = None) -> Path:
+    """Résout le répertoire racine des modèles via une variable d'environnement.
+
+    Args:
+        env_name: nom de la variable d'environnement (ex. ``BS_ROFORMER_MODELS_PATH``).
+        fallback: répertoire de repli si la variable est vide.
+
+    Returns:
+        Path: répertoire racine des modèles (créé si nécessaire).
+
+    Raises:
+        RuntimeError: si aucune racine n'est configurée ou si elle pointe sur ``C:``.
+    """
     value = str(os.getenv(env_name, "") or "").strip()
     root = Path(value).expanduser() if value else fallback
     if root is None:
@@ -295,6 +391,14 @@ def _model_root(env_name: str, fallback: Path | None = None) -> Path:
 
 
 def _runtime_tmp(bs_root: Path) -> Path:
+    """Résout le répertoire temporaire d'exécution (staging des runs).
+
+    Args:
+        bs_root: racine des modèles BS-RoFormer (utilisée pour le repli ``tmp``).
+
+    Returns:
+        Path: répertoire temporaire (créé si nécessaire).
+    """
     value = str(os.getenv("EZSCORE_RUNTIME_TMP", "") or "").strip()
     root = Path(value).expanduser() if value else bs_root.parent / "tmp"
     root.mkdir(parents=True, exist_ok=True)
@@ -302,6 +406,22 @@ def _runtime_tmp(bs_root: Path) -> Path:
 
 
 def _pick_wav(output_dir: Path, target: str, source_stem: str | None = None) -> Path:
+    """Sélectionne le meilleur WAV produit correspondant à un stem cible.
+
+    Score heuristique sur le nom (correspondance exacte > suffixe > préfixe >
+    sous-chaîne > mention du stem source), départagé par la taille du fichier.
+
+    Args:
+        output_dir: répertoire de sortie du modèle (scan récursif ``*.wav``).
+        target: nom du stem recherché (ex. ``vocals``, ``drums``).
+        source_stem: nom du fichier source (bonus de score si mentionné).
+
+    Returns:
+        Path: chemin du WAV retenu.
+
+    Raises:
+        RuntimeError: si aucun candidat ne correspond.
+    """
     target_low = target.casefold()
     source_low = (source_stem or "").casefold()
     candidates: list[tuple[int, int, Path]] = []
@@ -333,6 +453,18 @@ def _pick_wav(output_dir: Path, target: str, source_stem: str | None = None) -> 
 
 
 def _pick_karaoke_output(output_dir: Path, output_id: str) -> Path:
+    """Retrouve l'unique WAV de sortie karaoke correspondant à un identifiant.
+
+    Args:
+        output_dir: répertoire de sortie du modèle MelBand.
+        output_id: identifiant de sortie (ex. ``vocals``, ``instrumental``).
+
+    Returns:
+        Path: chemin du WAV retenu.
+
+    Raises:
+        RuntimeError: si le WAV est absent ou ambigu.
+    """
     wanted = output_id.casefold()
     candidates = sorted(
         p for p in output_dir.rglob("*.wav")
@@ -348,6 +480,19 @@ def _pick_karaoke_output(output_dir: Path, output_id: str) -> Path:
 
 
 def _prepare_bs_model(model_root: Path, timeout: int, log_path: Path) -> tuple[str, Path, Path]:
+    """Prépare le modèle BS-RoFormer (config + checkpoint), en téléchargeant si besoin.
+
+    Args:
+        model_root: racine des modèles BS-RoFormer.
+        timeout: timeout de base (le téléchargement peut monter à 1800 s min).
+        log_path: fichier de log.
+
+    Returns:
+        tuple[str, Path, Path]: slug du modèle, chemin de la config, chemin du checkpoint.
+
+    Raises:
+        RuntimeError: si le modèle est inconnu ou toujours absent après téléchargement.
+    """
     from bs_roformer import MODEL_REGISTRY
 
     try:
@@ -378,6 +523,19 @@ def _prepare_bs_model(model_root: Path, timeout: int, log_path: Path) -> tuple[s
 
 
 def _prepare_karaoke_model(model_root: Path, timeout: int, log_path: Path) -> str:
+    """Prépare le modèle MelBand-RoFormer karaoke, en téléchargeant si besoin.
+
+    Args:
+        model_root: racine des modèles MelBand-RoFormer.
+        timeout: timeout de base (le téléchargement peut monter à 1800 s min).
+        log_path: fichier de log.
+
+    Returns:
+        str: slug du modèle karaoke retenu.
+
+    Raises:
+        RuntimeError: si le modèle est inconnu (liste des modèles disponibles fournie).
+    """
     from mel_band_roformer import MODEL_REGISTRY
 
     try:
@@ -412,6 +570,12 @@ def _prepare_karaoke_model(model_root: Path, timeout: int, log_path: Path) -> st
 
 
 def _cleanup_old_runs(runs_dir: Path, keep: int = 2) -> None:
+    """Supprime les anciens répertoires ``run-*`` au-delà des ``keep`` plus récents.
+
+    Args:
+        runs_dir: répertoire contenant les runs.
+        keep: nombre de runs les plus récents (par mtime) à conserver.
+    """
     runs = sorted(
         (p for p in runs_dir.iterdir() if p.is_dir() and p.name.startswith("run-")),
         key=lambda p: p.stat().st_mtime,
@@ -422,6 +586,14 @@ def _cleanup_old_runs(runs_dir: Path, keep: int = 2) -> None:
 
 
 def main() -> int:
+    """CLI : séparation des stems uniquement (BS-RoFormer 6 stems + split vocal karaoke).
+
+    Returns:
+        int: 0 en cas de succès (y compris cache ``current.json`` réutilisé).
+
+    Raises:
+        RuntimeError: source invalide, modules/models manquants ou échec d'une phase.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True)
     parser.add_argument("--audio-hash", required=True)
@@ -468,6 +640,7 @@ def main() -> int:
     phase_durations: dict[str, float] = {}
 
     try:
+        # Phase prepare : normalisation FFmpeg + répertoires de staging.
         _progress(progress_file, 3, "prepare", "Preparing audio source.")
 
         input_dir = staging / "input"
@@ -497,12 +670,14 @@ def main() -> int:
         phase_durations["normalize"] = time.monotonic() - phase_started
         _log_perf(log_path, "normalize", phase_durations["normalize"])
 
+        # Phase models : vérification/téléchargement des poids des deux modèles.
         _progress(progress_file, 10, "models", "Checking separation models.")
         phase_started = time.monotonic()
         bs_slug, bs_config, bs_checkpoint = _prepare_bs_model(bs_root, timeout, log_path)
         phase_durations["bs_model_prepare"] = time.monotonic() - phase_started
         _log_perf(log_path, "bs_model_prepare", phase_durations["bs_model_prepare"])
 
+        # Phase separation : inférence BS-RoFormer (6 stems instrumentaux).
         _progress(progress_file, 18, "separation", "Separating instrumental stems.")
         phase_started = time.monotonic()
         _run_tracked(
@@ -531,6 +706,7 @@ def main() -> int:
             for name in RAW_STEMS
         }
 
+        # Phase vocals : split lead/backing via le modèle karaoke MelBand-RoFormer.
         _progress(progress_file, 72, "vocals", "Separating lead vocal and backing vocals.")
 
         phase_started = time.monotonic()
@@ -564,6 +740,7 @@ def main() -> int:
         lead = _pick_karaoke_output(karaoke_output, "vocals")
         backing = _pick_karaoke_output(karaoke_output, "instrumental")
 
+        # Phase persist : copie des stems finaux, manifest, publication atomique du run.
         _progress(progress_file, 90, "persist", "Persisting stems.")
         phase_started = time.monotonic()
 

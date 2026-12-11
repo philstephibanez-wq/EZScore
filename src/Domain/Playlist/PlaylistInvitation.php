@@ -14,6 +14,13 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'IDX_PLAYLIST_INVITATION_USER', columns: ['invited_user_id'])]
 #[ORM\Index(name: 'IDX_PLAYLIST_INVITATION_BY', columns: ['invited_by_user_id'])]
 #[ORM\Index(name: 'IDX_PLAYLIST_INVITATION_STATUS', columns: ['status'])]
+/**
+ * Invitation d'un utilisateur sur une playlist.
+ *
+ * Table associée : playlist_invitations, contrainte d'unicité (playlist_id, invited_user_id).
+ * Relations : ManyToOne vers Playlist et vers les utilisateurs invité / invitant.
+ * Cycle de vie : pending, accepted, declined, cancelled (voir les méthodes métier).
+ */
 final class PlaylistInvitation
 {
     #[ORM\Id]
@@ -34,6 +41,7 @@ final class PlaylistInvitation
     private ?User $invitedBy;
 
     #[ORM\Column(length: 16, enumType: PlaylistInvitationStatus::class)]
+/** État courant de l'invitation. */
     private PlaylistInvitationStatus $status = PlaylistInvitationStatus::Pending;
 
     #[ORM\Column]
@@ -58,6 +66,10 @@ final class PlaylistInvitation
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
     public function getRespondedAt(): ?\DateTimeImmutable { return $this->respondedAt; }
 
+    /**
+     * Renvoie l'invitation en attente (pending) et réinitialise la réponse.
+     * @throws \DomainException si l'invitation est déjà acceptée.
+     */
     public function reopen(User $invitedBy): self
     {
         if ($this->status === PlaylistInvitationStatus::Accepted) {
@@ -72,6 +84,7 @@ final class PlaylistInvitation
         return $this;
     }
 
+    /** Accepte l'invitation (réservé au statut pending). */
     public function accept(): self
     {
         $this->assertPending();
@@ -81,6 +94,7 @@ final class PlaylistInvitation
         return $this;
     }
 
+    /** Décline l'invitation (réservé au statut pending). */
     public function decline(): self
     {
         $this->assertPending();
@@ -90,6 +104,10 @@ final class PlaylistInvitation
         return $this;
     }
 
+    /**
+     * Annule l'invitation.
+     * @throws \DomainException si l'invitation est déjà déclinée ou annulée.
+     */
     public function cancel(): self
     {
         if (!in_array($this->status, [

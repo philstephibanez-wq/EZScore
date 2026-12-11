@@ -9,6 +9,13 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity]
 #[ORM\Table(name: 'live_runs')]
 #[ORM\Index(name: 'IDX_LIVE_RUN_EVENT_STATUS', columns: ['event_id', 'status'])]
+/**
+ * Exécution live (temps réel) d'un événement : transport audio, compte à rebours et diagramme.
+ *
+ * Table associée : live_runs (index sur event_id + status).
+ * Relations : ManyToOne vers Event (EAGER, CASCADE) et vers l'utilisateur chef d'orchestre (conductor).
+ * Chaque mutation du transport incrémente revision pour notifier les clients.
+ */
 final class LiveRun
 {
     #[ORM\Id]
@@ -25,12 +32,15 @@ final class LiveRun
     private User $conductor;
 
     #[ORM\Column(length: 16)]
+/** État de la session live : live ou ended. */
     private string $status = 'live';
 
     #[ORM\Column(options: ['default' => true])]
+/** Mode test : la lecture n'est pas comptabilisée comme réelle. */
     private bool $testMode = true;
 
     #[ORM\Column(options: ['default' => 0])]
+/** Compteur de révision incrémenté à chaque changement d'état. */
     private int $revision = 0;
 
     #[ORM\Column(nullable: true)]
@@ -79,6 +89,7 @@ final class LiveRun
     public function getEvent(): Event { return $this->event; }
     public function getConductor(): User { return $this->conductor; }
     public function getStatus(): string { return $this->status; }
+    /** Vrai tant que la session n'est pas terminée (status live). */
     public function isLive(): bool { return $this->status === 'live'; }
     public function isTestMode(): bool { return $this->testMode; }
     public function getRevision(): int { return $this->revision; }
@@ -92,6 +103,10 @@ final class LiveRun
     public function getStartedAt(): \DateTimeImmutable { return $this->startedAt; }
     public function getEndedAt(): ?\DateTimeImmutable { return $this->endedAt; }
 
+    /**
+     * Met à jour le transport (morceau courant, lecture, position, vitesse).
+     * Bornes : songId >= 1, positionMs >= 0, playbackRate entre 0.5 et 2.0. Incrémente revision.
+     */
     public function updateTransport(int $songId, bool $playing, int $positionMs, float $playbackRate): self
     {
         $this->currentSongId = max(1, $songId);
@@ -118,6 +133,9 @@ final class LiveRun
     public function getKaraokeCountdownEndsAt(): ?\DateTimeImmutable { return $this->countdownEndsAt; }
     public function getKaraokeCountdownTotalSeconds(): int { return $this->countdownTotalSeconds; }
 
+    /**
+     * Démarre le compte à rebours de pré-roll (1 à 30 secondes) avant lecture. Incrémente revision.
+     */
     public function startKaraokeCountdown(int $songId, int $seconds, float $playbackRate, bool $diagramEnabled = false): self
     {
         $seconds = max(1, min(30, $seconds));
@@ -135,6 +153,7 @@ final class LiveRun
         return $this;
     }
 
+    /** Annule le compte à rebours en cours. */
     public function clearKaraokeCountdown(): self
     {
         $this->countdownEndsAt = null;
@@ -142,6 +161,9 @@ final class LiveRun
 
         return $this;
     }
+    /**
+     * Met à jour le transport karaoké ; une lecture réelle efface le pré-roll. Incrémente revision.
+     */
     public function updateKaraokeTransport(
         int $songId,
         bool $playing,
@@ -165,6 +187,7 @@ final class LiveRun
 
         return $this;
     }
+    /** Termine la session live (status ended, lecture arrêtée). Incrémente revision. */
     public function end(): self
     {
         if ($this->status !== 'ended') {

@@ -17,9 +17,36 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Synchronisation karaoké d'un LiveRun (préfixe /live).
+ *
+ * Met à jour l'état de transport karaoké du LiveRun actif d'un événement
+ * (par le créateur de la session, avec jeton CSRF) et expose en lecture
+ * cet état ainsi que les données karaoké du morceau courant aux
+ * participants autorisés (conducteur ou compte ROLE_DISPLAY membre du
+ * groupe de l'événement).
+ *
+ * Dépendances clés : EntityManagerInterface (repositories Event, LiveRun,
+ * Song, PlaylistItem, GroupMember, SongTimelineEvent).
+ *
+ * Routes principales : POST /live/events/{eventId}/karaoke-state,
+ * GET /live/{id}/karaoke-state, GET /live/{id}/karaoke-song/{songId}.
+ */
 #[Route('/live')]
 final class LiveRunKaraokeSyncController extends AbstractController
 {
+    /**
+     * POST /live/events/{eventId}/karaoke-state (name: app_live_karaoke_state_update)
+     *
+     * Met à jour l'état karaoké du LiveRun actif de l'événement (morceau,
+     * lecture, position, débit, compte à rebours, diagramme) ; réservé au
+     * créateur de la session (jeton CSRF requis). 409 s'il n'y a pas de
+     * LiveRun actif, 422 si le morceau n'est pas dans la playlist.
+     *
+     * @param int                    $eventId Identifiant de l'événement (paramètre de route)
+     * @param Request                $request Requête HTTP (payload JSON + jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (repositories + flush)
+     */
     #[Route('/events/{eventId}/karaoke-state', name: 'app_live_karaoke_state_update', requirements: ['eventId' => '\d+'], methods: ['POST'])]
     public function update(
         int $eventId,
@@ -78,6 +105,16 @@ final class LiveRunKaraokeSyncController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /live/{id}/karaoke-state (name: app_live_karaoke_state_read)
+     *
+     * Renvoie l'état karaoké courant du LiveRun (morceau, lecture,
+     * position, débit, révision, compte à rebours) au conducteur ou à un
+     * compte ROLE_DISPLAY membre du groupe de l'événement.
+     *
+     * @param LiveRun                $liveRun LiveRun consulté (paramètre de route converti par Doctrine)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (vérification des droits)
+     */
     #[Route('/{id}/karaoke-state', name: 'app_live_karaoke_state_read', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function state(
         LiveRun $liveRun,
@@ -101,6 +138,18 @@ final class LiveRunKaraokeSyncController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /live/{id}/karaoke-song/{songId} (name: app_live_karaoke_song_data)
+     *
+     * Renvoie les données karaoké du morceau demandé (métadonnées, beats,
+     * accords, paroles) pour le LiveRun ; 403 si le morceau n'appartient pas
+     * à la playlist de la session.
+     *
+     * @param LiveRun                     $liveRun  LiveRun concerné (paramètre de route)
+     * @param int                         $songId   Identifiant du morceau (paramètre de route)
+     * @param EntityManagerInterface      $em       Entity manager Doctrine (repository Song)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline
+     */
     #[Route('/{id}/karaoke-song/{songId}', name: 'app_live_karaoke_song_data', requirements: ['id' => '\d+', 'songId' => '\d+'], methods: ['GET'])]
     public function songData(
         LiveRun $liveRun,

@@ -19,9 +19,41 @@ use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Routing\Attribute\Route;
 
+/**
+ * Formulaire de contact (public et membres connectés).
+ *
+ * Route publique /contact-public : formulaire anti-spam (honeypot,
+ * Cloudflare Turnstile, limite de débit par IP/e-mail et une minute entre
+ * deux envois) qui transmet le message par e-mail à l'administrateur.
+ * Route /contact-admin : formulaire réservé aux utilisateurs authentifiés,
+ * qui archive le message en base (ContactMessage) avant envoi à
+ * l'administrateur, éventuellement lié à un morceau.
+ *
+ * Dépendances clés : TurnstileVerifier, PublicContactRateLimiter,
+ * AdminRecipientResolver, ContactMessageRepository, MailerInterface.
+ *
+ * Routes principales : GET|POST /contact-public (app_public_contact),
+ * GET|POST /contact-admin (app_contact_admin).
+ */
 final class ContactController extends AbstractController
 {
 
+    /**
+     * GET|POST /contact-public (name: app_public_contact)
+     *
+     * GET : affiche le formulaire de contact public (clé Turnstile).
+     * POST : valide le jeton CSRF, le honeypot, la vérification Turnstile,
+     * la limite de débit (IP/e-mail, 60 s entre envois) puis envoie le
+     * message par e-mail à l'administrateur (résolu via
+     * AdminRecipientResolver).
+     *
+     * @param Request                 $request        Requête HTTP (formulaire + jeton CSRF)
+     * @param TurnstileVerifier       $turnstile      Vérificateur Cloudflare Turnstile
+     * @param PublicContactRateLimiter $rateLimiter   Limiteur de débit du formulaire public
+     * @param AdminRecipientResolver  $adminRecipient Résolution du destinataire administrateur
+     * @param MailerInterface         $mailer         Envoi des e-mails
+     * @param string                  $fromEmail      Adresse expéditrice (env MAILER_FROM)
+     */
     #[Route('/contact-public', name: 'app_public_contact', methods: ['GET', 'POST'])]
     public function publicContact(
         Request $request,
@@ -121,6 +153,23 @@ final class ContactController extends AbstractController
         return $this->redirectToRoute('app_public_contact', ['_locale' => $locale]);
     }
 
+    /**
+     * GET|POST /contact-admin (name: app_contact_admin)
+     *
+     * GET : affiche le formulaire de contact des membres (avec morceau
+     * optionnel passé en paramètre 'song'). POST : vérifie le jeton CSRF et
+     * la limite d'une minute entre deux envois, archive le message
+     * (ContactMessage), l'envoie par e-mail à l'administrateur et marque le
+     * message envoyé ou en échec.
+     *
+     * @param Request                 $request        Requête HTTP (formulaire + jeton CSRF + song_id)
+     * @param SongRepository          $songs          Repository des morceaux (lien optionnel vers un morceau)
+     * @param ContactMessageRepository $messages      Repository des messages de contact (anti-spam 60 s)
+     * @param AdminRecipientResolver  $adminRecipient Résolution du destinataire administrateur
+     * @param EntityManagerInterface  $em             Entity manager Doctrine (persist + flush)
+     * @param MailerInterface         $mailer         Envoi des e-mails
+     * @param string                  $fromEmail      Adresse expéditrice (env MAILER_FROM)
+     */
     #[Route('/contact-admin', name: 'app_contact_admin', methods: ['GET', 'POST'])]
     public function contact(
         Request $request,

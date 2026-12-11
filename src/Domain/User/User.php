@@ -12,8 +12,15 @@ use Symfony\Component\Security\Core\User\UserInterface;
 #[ORM\Table(name: 'users')]
 #[ORM\UniqueConstraint(name: 'uniq_users_email', columns: ['email'])]
 #[ORM\UniqueConstraint(name: 'uniq_users_activation_token_hash', columns: ['activation_token_hash'])]
+/**
+ * Compte utilisateur de l'application (interface Symfony Security).
+ *
+ * Table associée : users (unicité sur email et sur le hash du jeton d'activation).
+ * Gère les rôles, l'activation du compte par e-mail, la connexion Google (googleSub) et les préférences (locale, notifications).
+ */
 class User implements UserInterface, PasswordAuthenticatedUserInterface
 {
+/** Locales supportées par l'interface (fr par défaut). */
     public const SUPPORTED_LOCALES = ['fr', 'en'];
 
     #[ORM\Id]
@@ -31,6 +38,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     private ?string $password = null;
 
     #[ORM\Column(type: 'json')]
+/** Rôles bruts stockés en JSON ; ROLE_USER est toujours ajouté par getRoles(). Rôles autorisés : ROLE_ADMIN, ROLE_EDITOR, ROLE_READER, ROLE_DISPLAY. */
     private array $roles = ['ROLE_READER'];
 
     #[ORM\Column]
@@ -85,6 +93,10 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function wantsNewSongNotifications(): bool { return $this->notifyNewSongs; }
     public function setNotifyNewSongs(bool $enabled): self { $this->notifyNewSongs = $enabled; return $this; }
 
+    /**
+     * Définit la locale de l'utilisateur.
+     * @throws \InvalidArgumentException si la locale n'est pas dans SUPPORTED_LOCALES.
+     */
     public function setLocale(string $locale): self
     {
         if (!in_array($locale, self::SUPPORTED_LOCALES, true)) {
@@ -101,6 +113,10 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function getActivationExpiresAt(): ?\DateTimeImmutable { return $this->activationExpiresAt; }
     public function getActivationRequestedAt(): ?\DateTimeImmutable { return $this->activationRequestedAt; }
 
+    /**
+     * Enregistre une demande d'activation du compte par e-mail (hash SHA-256 du jeton, demande et expiration).
+     * @throws \InvalidArgumentException si le hash n'est pas un SHA-256 hexadécimal ou si l'expiration n'est pas après la demande.
+     */
     public function requestEmailActivation(
         string $tokenHash,
         \DateTimeImmutable $requestedAt,
@@ -121,6 +137,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this;
     }
 
+    /** Marque l'e-mail comme vérifié et efface le jeton d'activation. */
     public function verifyEmail(\DateTimeImmutable $verifiedAt): self
     {
         $this->emailVerifiedAt = $verifiedAt;
@@ -131,6 +148,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this;
     }
 
+    /** Marque l'e-mail comme vérifié pour un compte géré (sans jeton), si ce n'est pas déjà fait. */
     public function markEmailVerifiedForManagedAccount(): self
     {
         if ($this->emailVerifiedAt === null) {
@@ -141,9 +159,11 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     }
 
     public function getCreatedAt(): \DateTimeImmutable { return $this->createdAt; }
+    /** Identifiant de connexion Symfony : l'e-mail de l'utilisateur. */
     public function getUserIdentifier(): string { return $this->email; }
     public function eraseCredentials(): void { }
 
+    /** Retourne les rôles stockés auxquels ROLE_USER est toujours ajouté, sans doublon. */
     public function getRoles(): array
     {
         $roles = $this->roles;
@@ -152,6 +172,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return array_values(array_unique($roles));
     }
 
+    /** Filtre les rôles transmis parmi les rôles autorisés ; retombe sur ROLE_READER si aucun n'est valide. */
     public function setRoles(array $roles): self
     {
         $allowed = ['ROLE_ADMIN', 'ROLE_EDITOR', 'ROLE_READER', 'ROLE_DISPLAY'];
@@ -161,6 +182,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this;
     }
 
+    /** Retourne le rôle le plus élevé de l'utilisateur (admin > editor > reader > display). */
     public function getPrimaryRole(): string
     {
         foreach (['ROLE_ADMIN', 'ROLE_EDITOR', 'ROLE_READER', 'ROLE_DISPLAY'] as $role) {

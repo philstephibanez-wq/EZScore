@@ -5,10 +5,21 @@ namespace App\Service;
 
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
+/**
+ * Client de l'API publique lyrics.ovh : recherche de morceaux avec score de
+ * pertinence, suggestions rapides pour l'autocomplétion et récupération
+ * des paroles normalisées (réparation du mojibake via LyricsTextNormalizer).
+ *
+ * Dépendances clés : HttpClientInterface, LyricsTextNormalizer.
+ */
 final class LyricsOvhClient
 {
     private const BASE_URL = 'https://api.lyrics.ovh';
 
+    /**
+     * @param HttpClientInterface $http Client HTTP.
+     * @param LyricsTextNormalizer $normalizer Normaliseur de paroles importées.
+     */
     public function __construct(
         private readonly HttpClientInterface $http,
         private readonly LyricsTextNormalizer $normalizer,
@@ -19,6 +30,14 @@ final class LyricsOvhClient
      * @return list<array{artist:string,title:string,album:?string,cover:?string}>
      */
     /**
+      * Recherche des morceaux correspondant à la requête, triés par pertinence
+      * puis par disponibilité des paroles.
+      *
+      * @param string $query Texte recherché.
+      * @param int $limit Nombre maximal de résultats.
+      * @param string|null $preferredArtist Artiste attendu (pour le score).
+      * @param string|null $preferredTitle Titre attendu (pour le score).
+      *
      * @return list<array{artist:string,title:string,album:?string,cover:?string,available:bool,score:int}>
      */
     public function search(
@@ -251,6 +270,13 @@ final class LyricsOvhClient
         return $results;
     }
 
+    /**
+     * Récupère et normalise les paroles d'un morceau.
+     *
+     * @param string $artist Artiste.
+     * @param string $title Titre.
+     * @return string|null Paroles normalisées, null si indisponibles ou en cas d'erreur.
+     */
     public function fetchLyrics(string $artist, string $title): ?string
     {
         $artist = trim($artist);

@@ -20,8 +20,40 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Catalogue des morceaux et espace de travail d'un morceau.
+ *
+ * Page d'accueil de l'application : liste des morceaux avec recherche,
+ * tri (titre/artiste), filtre par lettre initiale et notes ; les
+ * administrateurs disposent de filtres supplémentaires (statut,
+ * éditeur) et d'une pagination. Expose aussi la page de travail d'un
+ * morceau, sa notation (0..5), sa publication/dépublication et, pour les
+ * administrateurs, la modification du statut et la suppression.
+ *
+ * Dépendances clés : SongRepository, SongRatingRepository,
+ * UserRepository, ListPagination, EntityManagerInterface,
+ * SongPublicationQueue, TranslatorInterface.
+ *
+ * Routes principales : GET /catalog (app_catalog), GET /song/{id}
+ * (app_song_workspace), POST /song/{id}/rating, /song/{id}/publication,
+ * /catalog/song/{id}/admin, /catalog/song/{id}/delete.
+ */
 final class CatalogController extends AbstractController
 {
+    /**
+     * GET /catalog (name: app_catalog)
+     *
+     * Affiche le catalogue : morceaux publiés pour le public, morceaux
+     * de l'éditeur connecté (ROLE_EDITOR) ou catalogue complet paginé
+     * pour les administrateurs (filtres statut/éditeur). Inclut les
+     * résumés de notation par morceau.
+     *
+     * @param Request              $request    Requête HTTP (filtres q, sort, letter, status, editor, page)
+     * @param SongRepository       $songs      Repository des morceaux (listes par rôle)
+     * @param SongRatingRepository $ratings    Repository des notations (résumés par morceau)
+     * @param UserRepository       $users      Repository des utilisateurs (liste des éditeurs actifs)
+     * @param ListPagination       $pagination Service de pagination (vue admin)
+     */
     #[Route('/catalog', name: 'app_catalog', methods: ['GET'])]
     public function index(
         Request $request,
@@ -123,6 +155,20 @@ final class CatalogController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /catalog/song/{id}/admin (name: admin_catalog_song_update)
+     *
+     * Met à jour le statut d'un morceau (admin uniquement, jeton CSRF) ;
+     * si le morceau devient publié, il est ajouté à la file de publication
+     * (notification par e-mail). Le propriétaire (éditeur) reste immuable.
+     *
+     * @param Song                   $song             Morceau ciblé (paramètre de route)
+     * @param Request                $request          Requête HTTP (statut demandé, jeton CSRF, filtres de retour)
+     * @param UserRepository         $users            Repository des utilisateurs
+     * @param EntityManagerInterface $em               Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator       Traducteur des messages flash
+     * @param SongPublicationQueue   $publicationQueue File de publication (notification)
+     */
     #[Route('/catalog/song/{id}/admin', name: 'admin_catalog_song_update', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function adminUpdateSong(
         Song $song,
@@ -167,6 +213,16 @@ final class CatalogController extends AbstractController
         return $this->redirectToRoute('app_catalog', $this->catalogReturnParams($request));
     }
 
+    /**
+     * POST /catalog/song/{id}/delete (name: admin_catalog_song_delete)
+     *
+     * Supprime définitivement un morceau (admin uniquement, jeton CSRF).
+     *
+     * @param Song                   $song       Morceau à supprimer (paramètre de route)
+     * @param Request                $request    Requête HTTP (jeton CSRF, filtres de retour)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (remove + flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/catalog/song/{id}/delete', name: 'admin_catalog_song_delete', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function adminDeleteSong(
         Song $song,
@@ -195,6 +251,18 @@ final class CatalogController extends AbstractController
         return $this->redirectToRoute('app_catalog', $this->catalogReturnParams($request));
     }
 
+    /**
+     * GET /song/{id} (name: app_song_workspace)
+     *
+     * Affiche l'espace de travail d'un morceau (titre, paroles, accords,
+     * lecteur audio/karaoké) avec les droits calculés : édition et
+     * publication pour l'admin ou l'éditeur propriétaire, karaoké pour
+     * les morceaux publiés. Les visiteurs non connectés ont un aperçu limité.
+     * 404 si l'utilisateur n'a pas le droit de voir le morceau.
+     *
+     * @param Song                 $song    Morceau consulté (paramètre de route)
+     * @param SongRatingRepository $ratings Repository des notations (résumé et note de l'utilisateur)
+     */
     #[Route('/song/{id}', name: 'app_song_workspace', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function song(Song $song, SongRatingRepository $ratings): Response
     {
@@ -227,6 +295,18 @@ final class CatalogController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/rating (name: app_song_rating)
+     *
+     * Enregistre la note (0..5) de l'utilisateur connecté sur un morceau :
+     * 0 supprime la note existante, sinon la note est créée ou mise à jour
+     * (jeton CSRF requis). Redirige vers l'espace de travail du morceau.
+     *
+     * @param Song                   $song    Morceau noté (paramètre de route)
+     * @param Request                $request Requête HTTP (champ rating + jeton CSRF)
+     * @param SongRatingRepository   $ratings Repository des notations (note courante de l'utilisateur)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (persist/remove + flush)
+     */
     #[Route('/song/{id}/rating', name: 'app_song_rating', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function rate(
         Song $song,
@@ -286,6 +366,19 @@ final class CatalogController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /song/{id}/publication (name: app_song_publication)
+     *
+     * Change le statut de publication d'un morceau (publish / unpublish /
+     * imported) pour l'admin ou l'éditeur propriétaire (jeton CSRF requis) ;
+     * une publication déclenche la file de notification par e-mail.
+     *
+     * @param Song                   $song             Morceau ciblé (paramètre de route)
+     * @param Request                $request          Requête HTTP (champ action + jeton CSRF)
+     * @param EntityManagerInterface $em               Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator       Traducteur des messages flash
+     * @param SongPublicationQueue   $publicationQueue File de publication (notification)
+     */
     #[Route('/song/{id}/publication', name: 'app_song_publication', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function publication(
         Song $song,

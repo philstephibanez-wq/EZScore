@@ -8,14 +8,34 @@ use App\Domain\Song\SongPublicationMailJob;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 
+/**
+ * Worker de la file d'attente des e-mails de publication : réclame une tâche
+ * (claim atomique en SQL avec jeton, reprise des tâches bloquées depuis plus
+ * de 15 min) puis la traite via SongPublicationMailer.
+ *
+ * Dépendances clés : Connection DBAL, EntityManagerInterface,
+ * SongPublicationMailer.
+ */
 final class SongPublicationWorker
 {
+    /**
+     * @param Connection $connection Connexion DBAL (claim atomique).
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     * @param SongPublicationMailer $mailer Service d'envoi des notifications.
+     */
     public function __construct(
         private readonly Connection $connection,
         private readonly EntityManagerInterface $em,
         private readonly SongPublicationMailer $mailer,
     ) {}
 
+    /**
+     * Traite une tâche de publication réclamée ; en cas d'erreur, la tâche est
+     * relâchée avec le message d'erreur pour une prochaine tentative.
+     *
+     * @return bool true si une tâche a été réclamée et traitée, false si la file
+     *              est vide.
+     */
     public function processOne(): bool
     {
         $job = $this->claimNext();

@@ -8,11 +8,23 @@ use App\Domain\User\User;
 use App\Domain\User\UserRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
+/**
+ * Inscription publique des utilisateurs : création du compte (rôle READER),
+ * émission et validation des jetons d'activation (TTL 24 h, cooldown de
+ * renvoi 60 s) et renvoi administratif forcé.
+ *
+ * Dépendances clés : EntityManagerInterface, UserRepository, UserManager.
+ */
 final class RegistrationService
 {
     public const ACTIVATION_TTL_SECONDS = 86400;
     public const RESEND_COOLDOWN_SECONDS = 60;
 
+    /**
+     * @param EntityManagerInterface $em Gestionnaire d'entités Doctrine.
+     * @param UserRepository $users Dépôt des utilisateurs.
+     * @param UserManager $userManager Gestionnaire des comptes (hash de mot de passe).
+     */
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly UserRepository $users,
@@ -51,6 +63,12 @@ final class RegistrationService
         return ['user' => $user, 'token' => $token];
     }
 
+    /**
+     * Active le compte associé à un jeton brut, s'il est valide et non expiré.
+     *
+     * @param string $rawToken Jeton d'activation brut.
+     * @return User|null Utilisateur activé, null si le jeton est inconnu ou expiré.
+     */
     public function activate(string $rawToken): ?User
     {
         $user = $this->users->findByActivationToken($rawToken);

@@ -20,9 +20,37 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 
+/**
+ * Exécutions live (LiveRun) des sessions : pilotage, affichage et état.
+ *
+ * Contrôleur du mode « live » d'un événement : démarrage/arrêt d'un run
+ * de test par le propriétaire de la session, page d'accueil et détection
+ * du run actif pour les comptes ROLE_DISPLAY, contexte et mise à jour de
+ * l'état de transport par le conducteur, et endpoints consommés par
+ * l'affichage (état courant, données du morceau, page display).
+ *
+ * Dépendances clés : EntityManagerInterface (repositories Event, LiveRun,
+ * PlaylistItem, GroupMember, Song, SongTimelineEvent),
+ * CsrfTokenManagerInterface.
+ *
+ * Routes principales : POST /live/events/{id}/test/start|stop,
+ * GET /live/open, GET /live/conductor/context/{songId},
+ * POST|GET /live/{id}/state, GET /live/{id}/display.
+ */
 #[Route('/live')]
 final class LiveRunController extends AbstractController
 {
+    /**
+     * POST /live/events/{id}/test/start (name: app_live_test_start)
+     *
+     * Démarre un LiveRun de test sur l'événement (réservé au créateur de
+     * la session, jeton CSRF requis) s'il n'y en a pas déjà un actif, puis
+     * redirige vers la playlist de session.
+     *
+     * @param Event                  $event   Événement concerné (paramètre de route converti par Doctrine)
+     * @param Request                $request Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (persist + flush)
+     */
     #[Route('/events/{id}/test/start', name: 'app_live_test_start', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function startTest(Event $event, Request $request, EntityManagerInterface $em): Response
     {
@@ -51,6 +79,16 @@ final class LiveRunController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /live/events/{id}/test/stop (name: app_live_test_stop)
+     *
+     * Arrête le LiveRun de test actif de l'événement (réservé au créateur
+     * de la session, jeton CSRF requis) et redirige vers la page de l'événement.
+     *
+     * @param Event                  $event   Événement concerné (paramètre de route)
+     * @param Request                $request Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (flush)
+     */
     #[Route('/events/{id}/test/stop', name: 'app_live_test_stop', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function stopTest(Event $event, Request $request, EntityManagerInterface $em): Response
     {
@@ -78,6 +116,11 @@ final class LiveRunController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /live/display-home (name: app_live_display_home)
+     *
+     * Page d'accueil du mode affichage (réservé aux comptes ROLE_DISPLAY).
+     */
     #[Route('/display-home', name: 'app_live_display_home', methods: ['GET'])]
     public function displayHome(): Response
     {
@@ -89,6 +132,15 @@ final class LiveRunController extends AbstractController
         return $this->render('live/display_home.html.twig');
     }
 
+    /**
+     * GET /live/open (name: app_live_open)
+     *
+     * Renvoie le LiveRun actif auquel le compte ROLE_DISPLAY peut se
+     * rattacher (run live du groupe de l'utilisateur) avec l'URL
+     * d'affichage, ou {"active": false}.
+     *
+     * @param EntityManagerInterface $em Entity manager Doctrine (repository LiveRun)
+     */
     #[Route('/open', name: 'app_live_open', methods: ['GET'])]
     public function open(EntityManagerInterface $em): JsonResponse
     {
@@ -116,6 +168,17 @@ final class LiveRunController extends AbstractController
         return $this->json(['active' => false]);
     }
 
+    /**
+     * GET /live/conductor/context/{songId} (name: app_live_conductor_context)
+     *
+     * Renvoie le contexte du chef de pupitre : LiveRun actif dont il est
+     * le conducteur, URL de mise à jour de l'état et jeton CSRF, si le
+     * morceau appartient à la playlist de la session ; sinon {"active": false}.
+     *
+     * @param int                        $songId Identifiant du morceau courant (paramètre de route)
+     * @param EntityManagerInterface     $em     Entity manager Doctrine (repository LiveRun)
+     * @param CsrfTokenManagerInterface  $csrf   Gestionnaire de jetons CSRF (jeton live_state_{id})
+     */
     #[Route('/conductor/context/{songId}', name: 'app_live_conductor_context', requirements: ['songId' => '\d+'], methods: ['GET'])]
     public function conductorContext(
         int $songId,
@@ -141,6 +204,30 @@ final class LiveRunController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /live/{id}/state (name: app_live_state_update)
+     *
+     * Met à jour l'état de transport du LiveRun (morceau, lecture,
+     * position, débit) par son conducteur (jeton CSRF requis) ; 422 si le
+     * morceau n'appartient pas à la playlist de la session.
+     *
+     * @param LiveRun                    $liveRun LiveRun à piloter (paramètre de route converti par Doctrine)
+     * @param Request                    $request Requête HTTP (payload JSON song_id/playing/position_ms/playback_rate + jeton)
+     * @param EntityManagerInterface     $em      Entity manager Doctrine (flush)
+     * @param CsrfTokenManagerInterface  $csrf    Gestionnaire de jetons CSRF
+     */
+    /**
+     * POST /live/{id}/state (name: app_live_state_update)
+     *
+     * Met à jour l'état de transport du LiveRun (morceau, lecture,
+     * position, débit) par son conducteur (jeton CSRF requis) ; 422 si le
+     * morceau n'appartient pas à la playlist de la session.
+     *
+     * @param LiveRun                   $liveRun LiveRun à piloter (paramètre de route converti par Doctrine)
+     * @param Request                   $request Requête HTTP (payload JSON song_id/playing/position_ms/playback_rate + jeton)
+     * @param EntityManagerInterface    $em      Entity manager Doctrine (flush)
+     * @param CsrfTokenManagerInterface $csrf    Gestionnaire de jetons CSRF
+     */
     #[Route('/{id}/state', name: 'app_live_state_update', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function updateState(
         LiveRun $liveRun,
@@ -197,6 +284,18 @@ final class LiveRunController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /live/{id}/song/{songId} (name: app_live_song_data)
+     *
+     * Renvoie les données karaoké du morceau de la session (métadonnées,
+     * beats, accords, paroles) pour l'affichage live ; 404 si le morceau
+     * n'appartient pas à la playlist de la session.
+     *
+     * @param LiveRun                     $liveRun  LiveRun concerné (paramètre de route)
+     * @param int                         $songId   Identifiant du morceau (paramètre de route)
+     * @param EntityManagerInterface      $em       Entity manager Doctrine (repository Song)
+     * @param SongTimelineEventRepository $timeline Repository des événements de timeline (beats/accords/paroles)
+     */
     #[Route('/{id}/song/{songId}', name: 'app_live_song_data', requirements: ['id' => '\d+', 'songId' => '\d+'], methods: ['GET'])]
     public function songData(
         LiveRun $liveRun,
@@ -260,6 +359,15 @@ final class LiveRunController extends AbstractController
         ]);
     }
 
+    /**
+     * GET /live/{id}/display (name: app_live_display)
+     *
+     * Page d'affichage live du LiveRun (réservé aux comptes ROLE_DISPLAY
+     * autorisés) avec les URL d'état et de données du morceau.
+     *
+     * @param LiveRun                $liveRun LiveRun à afficher (paramètre de route)
+     * @param EntityManagerInterface $em      Entity manager Doctrine (vérification des droits d'affichage)
+     */
     #[Route('/{id}/display', name: 'app_live_display', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function display(LiveRun $liveRun, EntityManagerInterface $em): Response
     {

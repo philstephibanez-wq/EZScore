@@ -22,9 +22,40 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+/**
+ * Gestion des playlists (préfixe /playlists).
+ *
+ * Liste paginée/filtrable des playlists accessibles (publiques, possédées,
+ * partagées par invitation ou via un groupe) avec aperçu des morceaux et
+ * invitations en attente ; création, renommage, suppression, réponse aux
+ * invitations (accept/decline/leave), gestion des invitations et des
+ * morceaux en masse (ajout/retrait) et réordonnancement des morceaux.
+ * Les droits fins sont délégués aux ACL (AclPrivilege).
+ *
+ * Dépendances clés : EntityManagerInterface, SongRepository, ListPagination,
+ * TranslatorInterface.
+ *
+ * Routes principales : GET|POST /playlists (app_playlists),
+ * POST /playlists/{id}/update|delete, /invitations/{id}/respond,
+ * /{id}/songs/bulk-add|bulk-remove, /{playlistId}/songs/{itemId}/move.
+ */
 #[Route('/playlists')]
 final class PlaylistController extends AbstractController
 {
+    /**
+     * GET|POST /playlists (name: app_playlists)
+     *
+     * GET : liste paginée des playlists visibles avec filtres (texte, lettre,
+     * périmètre mine/group/shared/public, morceau), invitations en attente et
+     * aperçus (morceaux, groupes, partages).
+     * POST : crée une playlist (nom, description, visibilité publique pour
+     * les éditeurs/admins, jeton CSRF requis) dont l'utilisateur devient
+     * propriétaire.
+     *
+     * @param Request                $request    Requête HTTP (filtres en GET, formulaire de création en POST)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (repositories Playlist, PlaylistItem, etc.)
+     * @param ListPagination         $pagination Service de pagination et filtres
+     */
     #[Route('', name: 'app_playlists', methods: ['GET', 'POST'])]
     public function index(
         Request $request,
@@ -218,6 +249,17 @@ final class PlaylistController extends AbstractController
         ]);
     }
 
+    /**
+     * POST /playlists/{id}/update (name: app_playlist_update)
+     *
+     * Renomme une playlist et met à jour sa description et sa visibilité
+     * publique (droit PLAYLIST_EDIT, jeton CSRF requis).
+     *
+     * @param Playlist               $playlist   Playlist à modifier (paramètre de route converti par Doctrine)
+     * @param Request                $request    Requête HTTP (formulaire + jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{id}/update', name: 'app_playlist_update', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function update(Playlist $playlist, Request $request, EntityManagerInterface $em, TranslatorInterface $translator): Response
     {
@@ -246,6 +288,16 @@ final class PlaylistController extends AbstractController
         return $this->redirectToRoute('app_playlists', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /playlists/{id}/delete (name: app_playlist_delete)
+     *
+     * Supprime une playlist (droit PLAYLIST_DELETE, jeton CSRF requis).
+     *
+     * @param Playlist               $playlist   Playlist à supprimer (paramètre de route)
+     * @param Request                $request    Requête HTTP (jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (remove + flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/{id}/delete', name: 'app_playlist_delete', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function delete(Playlist $playlist, Request $request, EntityManagerInterface $em, TranslatorInterface $translator): Response
     {
@@ -262,6 +314,17 @@ final class PlaylistController extends AbstractController
         return $this->redirectToRoute('app_playlists', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /playlists/invitations/{id}/respond (name: app_playlist_invitation_respond)
+     *
+     * Répond à une invitation de playlist reçue par l'utilisateur courant
+     * (accept / decline / leave, jeton CSRF requis).
+     *
+     * @param PlaylistInvitation     $invitation Invitation ciblée (paramètre de route converti par Doctrine)
+     * @param Request                $request    Requête HTTP (champ action + jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (flush)
+     * @param TranslatorInterface    $translator Traducteur des messages flash
+     */
     #[Route('/invitations/{id}/respond', name: 'app_playlist_invitation_respond', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function respondInvitation(
         PlaylistInvitation $invitation,
@@ -303,6 +366,17 @@ final class PlaylistController extends AbstractController
         return $this->redirectToRoute('app_playlists', ['_locale' => $request->getLocale()]);
     }
 
+    /**
+     * POST /playlists/{id}/invitations/bulk-add (name: app_playlist_invitations_bulk_add)
+     *
+     * Invite en masse des utilisateurs actifs à la playlist (appel AJAX,
+     * jeton CSRF ; invitations en cours conservées, annulées rouvertes).
+     * Droit PLAYLIST_INVITE requis.
+     *
+     * @param Playlist               $playlist Playlist concernée (paramètre de route)
+     * @param Request                $request  Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em       Entity manager Doctrine (persist + flush)
+     */
     #[Route('/{id}/invitations/bulk-add', name: 'app_playlist_invitations_bulk_add', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkAddInvitations(Playlist $playlist, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -339,6 +413,16 @@ final class PlaylistController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $changed]);
     }
 
+    /**
+     * POST /playlists/{id}/invitations/bulk-remove (name: app_playlist_invitations_bulk_remove)
+     *
+     * Annule en masse les invitations en attente ou acceptées d'une playlist
+     * (appel AJAX, jeton CSRF). Droit PLAYLIST_REVOKE_SHARE requis.
+     *
+     * @param Playlist               $playlist Playlist concernée (paramètre de route)
+     * @param Request                $request  Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em       Entity manager Doctrine (flush)
+     */
     #[Route('/{id}/invitations/bulk-remove', name: 'app_playlist_invitations_bulk_remove', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkRemoveInvitations(Playlist $playlist, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -371,6 +455,18 @@ final class PlaylistController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $changed]);
     }
 
+    /**
+     * POST /playlists/{id}/songs/bulk-add (name: app_playlist_songs_bulk_add)
+     *
+     * Ajoute en masse des morceaux visibles (SONG_VIEW) à la fin de la
+     * playlist (appel AJAX, jeton CSRF ; morceaux déjà présents ignorés).
+     * Droit PLAYLIST_ADD_SONG requis.
+     *
+     * @param Playlist               $playlist Playlist concernée (paramètre de route)
+     * @param Request                $request  Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em       Entity manager Doctrine (persist + flush)
+     * @param SongRepository         $songs    Repository des morceaux
+     */
     #[Route('/{id}/songs/bulk-add', name: 'app_playlist_songs_bulk_add', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkAddSongs(
         Playlist $playlist,
@@ -405,6 +501,16 @@ final class PlaylistController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $changed]);
     }
 
+    /**
+     * POST /playlists/{id}/songs/bulk-remove (name: app_playlist_songs_bulk_remove)
+     *
+     * Retire en masse des morceaux de la playlist (appel AJAX, jeton CSRF)
+     * puis renumérote les positions. Droit PLAYLIST_REMOVE_SONG requis.
+     *
+     * @param Playlist               $playlist Playlist concernée (paramètre de route)
+     * @param Request                $request  Requête HTTP (champ 'ids' + jeton CSRF)
+     * @param EntityManagerInterface $em       Entity manager Doctrine (remove + flush)
+     */
     #[Route('/{id}/songs/bulk-remove', name: 'app_playlist_songs_bulk_remove', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function bulkRemoveSongs(Playlist $playlist, Request $request, EntityManagerInterface $em): JsonResponse
     {
@@ -432,6 +538,18 @@ final class PlaylistController extends AbstractController
         return $this->json(['ok' => true, 'changed' => $changed]);
     }
 
+    /**
+     * POST /playlists/{playlistId}/songs/{itemId}/move (name: app_playlist_song_move)
+     *
+     * Déplace un morceau d'une position vers le haut ou le bas
+     * (direction up/down, jeton CSRF requis) en échangeant les positions.
+     * Droit PLAYLIST_REORDER requis.
+     *
+     * @param int                    $playlistId Identifiant de la playlist (paramètre de route)
+     * @param int                    $itemId     Identifiant de l'item de playlist (paramètre de route)
+     * @param Request                $request    Requête HTTP (champ direction + jeton CSRF)
+     * @param EntityManagerInterface $em         Entity manager Doctrine (flush)
+     */
     #[Route('/{playlistId}/songs/{itemId}/move', name: 'app_playlist_song_move', requirements: ['playlistId' => '\\d+', 'itemId' => '\\d+'], methods: ['POST'])]
     public function moveSong(int $playlistId, int $itemId, Request $request, EntityManagerInterface $em): Response
     {

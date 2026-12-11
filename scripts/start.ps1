@@ -1,4 +1,26 @@
-﻿$ErrorActionPreference = "Stop"
+<#
+.SYNOPSIS
+    Démarrage manuel canonique de l'environnement DEV d'EZScore via EZS_orchestrator.
+
+.DESCRIPTION
+    Lance le backend DEV et le proxy Caddy de http://127.0.0.1:8502 en appelant EZS_orchestrator
+    (H:\EZS_orchestrator) avec son interpréteur Python dédié
+    (H:\Python\pythoncore-3.14-64\python.exe). Le script Python invoqué démarre le serveur DEV
+    et Caddy via ServerManager/CaddyManager, affiche l'état avant/après, vérifie la santé HTTP
+    des deux processus et échoue (DEV_BACKEND_NOT_HEALTHY / DEV_CADDY_NOT_HEALTHY) si l'un
+    d'eux n'est pas sain. Prérequis : le dossier H:\EZS_orchestrator et l'exécutable Python
+    doivent exister.
+
+.EXAMPLE
+    scripts\start.ps1
+    Démarre le backend DEV + Caddy et affiche DEV_START_OK http://127.0.0.1:8502.
+
+.NOTES
+    Sans paramètre. Le cache est vidé (CACHE_CLEAR=YES) et la console enfant reste masquée
+    (VISIBLE_CHILD_CONSOLE=NO). En cas de code de sortie Python non nul, le script lève DEV_START_KO.
+#>
+
+$ErrorActionPreference = "Stop"
 
 $orch = "H:\EZS_orchestrator"
 $python = "H:\Python\pythoncore-3.14-64\python.exe"

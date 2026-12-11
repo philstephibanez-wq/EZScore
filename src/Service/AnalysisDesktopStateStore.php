@@ -6,11 +6,21 @@ namespace App\Service;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+/**
+ * Stockage disque de l'état du worker d'analyse desktop sous
+ * var/runtime/analysis-desktop : heartbeats (state.json), statut en ligne
+ * et file de commandes (commands.json) échangée avec le worker.
+ *
+ * Dépendances clés : projectDir (kernel.project_dir).
+ */
 final class AnalysisDesktopStateStore
 {
     public const SCHEMA_VERSION = 'ezscore.worker.desktop.v1';
     public const ONLINE_AFTER_SECONDS = 8;
 
+    /**
+     * @param string $projectDir Répertoire racine du projet.
+     */
     public function __construct(
         #[Autowire('%kernel.project_dir%')]
         private readonly string $projectDir,
@@ -49,6 +59,13 @@ final class AnalysisDesktopStateStore
         ];
     }
 
+    /**
+     * Indique si le worker desktop est considéré en ligne (dernier heartbeat
+     * récent).
+     *
+     * @param int $maxAgeSeconds Âge maximal du heartbeat en secondes.
+     * @return bool
+     */
     public function isOnline(int $maxAgeSeconds = self::ONLINE_AFTER_SECONDS): bool
     {
         $state = $this->state();
@@ -97,6 +114,11 @@ final class AnalysisDesktopStateStore
     }
 
     /**
+      * Liste les commandes en attente d'acquittement.
+      *
+      * @param string $workerId Identifiant du worker ; les commandes sans cible
+      *                         ou ciblant ce worker sont retournées.
+      *
      * @return list<array<string,mixed>>
      */
     public function pendingCommands(string $workerId): array
@@ -146,6 +168,12 @@ final class AnalysisDesktopStateStore
         return $item;
     }
 
+    /**
+     * Marque une commande comme acquittée par le worker.
+     *
+     * @param string $commandId Identifiant de la commande.
+     * @return void
+     */
     public function acknowledge(string $commandId): void
     {
         $queue = $this->readJson($this->commandsPath()) ?? [];

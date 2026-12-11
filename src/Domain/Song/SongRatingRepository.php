@@ -8,6 +8,9 @@ use App\Domain\User\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
+/**
+ * Repository Doctrine des SongRating (table song_ratings) : calculs de moyennes et comptages.
+ */
 final class SongRatingRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
@@ -72,6 +75,7 @@ final class SongRatingRepository extends ServiceEntityRepository
         ];
     }
 
+    /** Retourne la note laissée par l'utilisateur sur le morceau, ou null. */
     public function findForUserAndSong(User $user, Song $song): ?SongRating
     {
         return $this->findOneBy([

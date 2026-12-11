@@ -4,6 +4,14 @@
 The WAV stems remain untouched and continue to be the analytical masters.
 This script creates playback-only sidecars for the current immutable STEM run.
 """
+# Pipeline (en français) :
+#   1. prepare  : lecture du pointeur current.json et du run STEM courant ;
+#   2. cache    : réutilisation du manifest playback si le run est complet ;
+#   3. encode   : encodage Opus 192 kbps (48 kHz, VBR) de chaque piste via FFmpeg ;
+#   4. persist  : publication atomique du répertoire playback/<run> + manifest.
+# Entrées : --source (audio original), --storage-root, --progress-file optionnel.
+# Sorties : playback/<run>/*.opus + manifest.json, progression JSON, worker.log.
+# Modèles : aucun modèle ML ; FFmpeg (libopus) uniquement.
 
 from __future__ import annotations
 
@@ -35,6 +43,18 @@ OPUS_BITRATE = "192k"
 
 
 def _write_json(path: Path, payload: dict) -> None:
+    """Écrit un JSON de façon atomique (fichier temporaire puis ``os.replace``).
+
+    En cas de contention (PermissionError/OSError), 8 tentatives avec backoff
+    exponentiel borné à 0.25 s ; le temporaire est toujours nettoyé.
+
+    Args:
+        path: chemin du fichier JSON cible.
+        payload: objet sérialisable en JSON.
+
+    Raises:
+        OSError: si le renommage échoue après les 8 tentatives.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex}.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -57,6 +77,14 @@ def _write_json(path: Path, payload: dict) -> None:
 
 
 def _progress(path: Path | None, track: str, index: int, total: int) -> None:
+    """Publie la progression playback (92→99 %) dans le fichier de progrès.
+
+    Args:
+        path: fichier de progrès JSON (None = aucune écriture).
+        track: piste en cours d'encodage.
+        index: index 0-based de la piste dans TRACKS.
+        total: nombre total de pistes.
+    """
     if path is None:
         return
     engine_percent = round((index / max(1, total)) * 100)
@@ -71,6 +99,14 @@ def _progress(path: Path | None, track: str, index: int, total: int) -> None:
 
 
 def _log_perf(log_path: Path, phase: str, seconds: float, **extra: object) -> None:
+    """Ajoute une ligne de performance ``[PERF]`` dans le worker.log.
+
+    Args:
+        log_path: chemin du fichier de log.
+        phase: nom de la phase mesurée (ex. ``opus_track``, ``playback_total``).
+        seconds: durée de la phase en secondes.
+        **extra: paires clé=valeur optionnelles ajoutées en suffixe.
+    """
     details = " ".join(f"{key}={value}" for key, value in extra.items())
     suffix = f" {details}" if details else ""
     with log_path.open("a", encoding="utf-8", errors="replace") as log:
@@ -78,6 +114,14 @@ def _log_perf(log_path: Path, phase: str, seconds: float, **extra: object) -> No
 
 
 def _ffmpeg() -> str:
+    """Retourne le chemin de l'exécutable FFmpeg.
+
+    Returns:
+        str: chemin absolu de ``ffmpeg`` trouvé dans le PATH.
+
+    Raises:
+        RuntimeError: si FFmpeg est introuvable.
+    """
     executable = shutil.which("ffmpeg")
     if not executable:
         raise RuntimeError("FFmpeg is required to build Opus playback proxies.")
@@ -85,6 +129,17 @@ def _ffmpeg() -> str:
 
 
 def _read_current_run(storage_root: Path) -> tuple[str, Path]:
+    """Lit le pointeur ``current.json`` et valide le run STEM courant.
+
+    Args:
+        storage_root: racine de stockage EZScore.
+
+    Returns:
+        tuple[str, Path]: nom du run (``run-...``) et chemin de son répertoire.
+
+    Raises:
+        RuntimeError: si le pointeur est absent, invalide ou sans répertoire associé.
+    """
     pointer = storage_root / "current.json"
     if not pointer.is_file():
         raise RuntimeError("Current STEM run pointer is missing.")
@@ -103,6 +158,16 @@ def _read_current_run(storage_root: Path) -> tuple[str, Path]:
 
 
 def _encode(source: Path, target: Path, *, log_path: Path) -> None:
+    """Encode un WAV en proxy de lecture Opus (48 kHz, VBR 192 kbps, frame 20 ms).
+
+    Args:
+        source: fichier WAV source (original ou stem analytique).
+        target: fichier ``.opus`` cible.
+        log_path: fichier de log recevant la commande et la sortie FFmpeg.
+
+    Raises:
+        RuntimeError: si FFmpeg échoue ou si le proxy produit est vide/invalide.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
 
     command = [
@@ -153,6 +218,15 @@ def _encode(source: Path, target: Path, *, log_path: Path) -> None:
 
 
 def main() -> int:
+    """CLI : construit les proxies Opus de lecture pour le run STEM courant.
+
+    Returns:
+        int: 0 en cas de succès (y compris cache réutilisé).
+
+    Raises:
+        RuntimeError: source invalide, run courant introuvable, stem manquant
+            ou échec d'encodage FFmpeg.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True)
     parser.add_argument("--storage-root", required=True)
@@ -176,6 +250,7 @@ def main() -> int:
     target_dir = playback_root / run_name
     log_path = storage_root / "worker.log"
 
+    # Phase cache : réutilisation du manifest si toutes les pistes Opus existent déjà.
     # Fast cache path.
     manifest_path = target_dir / "manifest.json"
     if manifest_path.is_file():
@@ -207,6 +282,7 @@ def main() -> int:
 
     playback_started = time.monotonic()
     try:
+        # Phase prepare : staging temporaire + collecte des sources (original + 7 stems).
         sources: dict[str, Path] = {"original": source}
         for stem in STEMS:
             stem_path = run_dir / f"{stem}.wav"
@@ -216,6 +292,7 @@ def main() -> int:
 
         artifacts: dict[str, dict] = {}
 
+        # Phase encode : encodage Opus piste par piste avec progression et perf log.
         for index, track in enumerate(TRACKS, start=1):
             _progress(progress_file, track, index - 1, len(TRACKS))
             source_path = sources[track]
@@ -236,6 +313,7 @@ def main() -> int:
             }
             _progress(progress_file, track, index, len(TRACKS))
 
+        # Phase persist : manifest + publication atomique du répertoire cible.
         manifest = {
             "schema_version": 1,
             "purpose": "realtime_multitrack_playback",

@@ -6,6 +6,9 @@ namespace App\Domain\Song;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
+/**
+ * Repository Doctrine des LyricsSourceRevision (table lyrics_source_revisions).
+ */
 final class LyricsSourceRevisionRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
@@ -25,6 +28,7 @@ final class LyricsSourceRevisionRepository extends ServiceEntityRepository
             ->getResult();
     }
 
+    /** Retourne la révision correspondant exactement au texte de paroles courant du morceau, ou null. */
     public function findCurrentForSong(Song $song): ?LyricsSourceRevision
     {
         $current = str_replace(["\r\n", "\r"], "\n", (string) $song->getLyricsSourceText());
@@ -46,6 +50,7 @@ final class LyricsSourceRevisionRepository extends ServiceEntityRepository
         return $revision instanceof LyricsSourceRevision ? $revision : null;
     }
 
+    /** Retourne la révision la plus récente d'un morceau, ou null. */
     public function findLatestForSong(Song $song): ?LyricsSourceRevision
     {
         $revision = $this->createQueryBuilder('revision')

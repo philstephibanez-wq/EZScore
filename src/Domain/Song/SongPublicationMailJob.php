@@ -11,6 +11,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\UniqueConstraint(name: 'uniq_song_publication_mail_job_song', columns: ['song_id'])]
 #[ORM\Index(name: 'IDX_SONG_PUBLICATION_MAIL_JOB_COMPLETED', columns: ['completed_at'])]
 #[ORM\Index(name: 'IDX_SONG_PUBLICATION_MAIL_JOB_CLAIM', columns: ['claimed_at'])]
+/**
+ * File d'attente d'envoi du mail de notification de publication d'un morceau.
+ *
+ * Table associée : song_publication_mail_jobs (relation OneToOne vers Song, un job par morceau).
+ * Sémaphore de traitement : claimToken + claimedAt, avec tentative différée (backoff exponentiel) en cas d'erreur.
+ */
 final class SongPublicationMailJob
 {
     #[ORM\Id]
@@ -20,6 +26,7 @@ final class SongPublicationMailJob
 
     #[ORM\OneToOne(targetEntity: Song::class)]
     #[ORM\JoinColumn(name: 'song_id', nullable: false, onDelete: 'CASCADE')]
+/** Morceau concerné par la notification (OneToOne, song_id, CASCADE). */
     private Song $song;
 
     #[ORM\Column]
@@ -29,6 +36,7 @@ final class SongPublicationMailJob
     private ?\DateTimeImmutable $claimedAt = null;
 
     #[ORM\Column(length: 64, nullable: true)]
+/** Jeton de prise en charge du job par un worker (évite les traitements concurrents). */
     private ?string $claimToken = null;
 
     #[ORM\Column(nullable: true)]
@@ -60,6 +68,9 @@ final class SongPublicationMailJob
     public function getLastError(): ?string { return $this->lastError; }
     public function isCompleted(): bool { return $this->completedAt !== null; }
 
+    /**
+     * Prend en charge le job : renseigne le jeton, la date de claim et incrémente attempts.
+     */
     public function claim(string $token, \DateTimeImmutable $at): self
     {
         $this->claimToken = $token;
@@ -68,6 +79,7 @@ final class SongPublicationMailJob
         return $this;
     }
 
+    /** Termine le job avec succès et efface le claim, l'erreur et la prochaine tentative. */
     public function complete(): self
     {
         $this->completedAt = new \DateTimeImmutable();
@@ -78,6 +90,10 @@ final class SongPublicationMailJob
         return $this;
     }
 
+    /**
+     * Libère le job après un échec : erreur conservée (500 caractères max) et prochaine tentative
+     * planifiée avec un délai exponentiel plafonné à 60 minutes.
+     */
     public function releaseWithError(string $message): self
     {
         $this->claimToken = null;
