@@ -254,8 +254,20 @@ final class SongStemController extends AbstractController
             throw $this->createNotFoundException();
         }
 
-        // R41.0K6: authorization remains in Symfony; Caddy serves the media bytes.
-        return $this->redirect('/media/'.$mediaPath, Response::HTTP_FOUND);
+        // Mode autonome (FrankenPHP seul) : servir directement l'Opus avec Range.
+        // Le redirect /media/... n'est valable que si Caddy/orchestrator est actif.
+        $absolutePath = $playback->playbackPath($song, $name);
+        if ($absolutePath === null) {
+            throw $this->createNotFoundException();
+        }
+
+        $response = new BinaryFileResponse($absolutePath);
+        $response->headers->set('Content-Type', 'audio/ogg');
+        $response->headers->set('Cache-Control', 'private, max-age=3600');
+        $response->headers->set('Accept-Ranges', 'bytes');
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_INLINE, $name.'.opus');
+
+        return $response;
     }
 
     #[Route('/original', name: 'app_song_stems_original_audio', methods: ['GET'])]

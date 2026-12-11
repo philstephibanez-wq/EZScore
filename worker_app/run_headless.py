@@ -112,7 +112,7 @@ def main() -> int:
     events_q: queue.Queue = queue.Queue()
     server_control = sc_mod.ServerController(ROOT, event_sink=lambda e: events_q.put(e))
     try:
-        server_control.set_worker_target("local")  # heartbeat vers l'instance locale (127.0.0.1:8501)
+        server_control.set_worker_target("online")  # heartbeat vers 127.0.0.1:8501 (FrankenPHP autonome)
     except Exception:
         pass
 
