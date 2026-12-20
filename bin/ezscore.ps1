@@ -52,6 +52,10 @@ param(
     [Alias("help")][switch]$h
 )
 
+if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
+    Clear-Host
+}
+
 $ErrorActionPreference = "Stop"
 $Root = "H:\EZScore"
 
