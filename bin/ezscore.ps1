@@ -66,12 +66,11 @@ if ($h -or ($Action -in @("-h", "--help", "help", "/?"))) {
     Write-Host "  ezscore <commande> [mode]"
     Write-Host ""
     Write-Host "Commandes disponibles :" -ForegroundColor Yellow
-    Write-Host "  start            Demarre FrankenPHP (port 8501 : 127.0.0.1 dev + domaine public prod) et l'Analysis Worker headless"
+    Write-Host "  start            Demarre FrankenPHP (port 8501 : 127.0.0.1 dev) et l'Analysis Worker headless"
     Write-Host "  stop             Arrete proprement FrankenPHP et l'Analysis Worker"
     Write-Host "  restart          Redemarre l'ensemble d'EZScore"
     Write-Host "  status           Affiche l'etat des services (FrankenPHP, Analysis Worker, maintenance)"
     Write-Host "  dev on|off               Site local (127.0.0.1) : en ligne (on) / maintenance 503 (off)"
-    Write-Host "  prod on|off              Site public : en ligne (on) / maintenance 503 (off)"
     Write-Host "  -h               Affiche cette aide"
     exit 0
 }
@@ -98,28 +97,26 @@ function Show-Status {
     $http = 0
     try { $http = (Invoke-WebRequest -Uri "http://127.0.0.1:$Port/fr/catalog" -UseBasicParsing -TimeoutSec 3).StatusCode } catch { $http = 0 }
     $mDev = Test-Path "$Root\var\maintenance.local.on"
-    $mProd = Test-Path "$Root\var\maintenance.prod.on"
     Write-Host "=== Statut EZScore ===" -ForegroundColor Cyan
     Write-Host ("Serveur FrankenPHP (:$Port)  : " + $(if ($fp) { "ACTIF (PID $($fp.ProcessId -join ', ')) HTTP=$http" } else { "ARRETE" })) -ForegroundColor $(if ($fp) { "Green" } else { "Red" })
     Write-Host ("  local  : http://127.0.0.1:$Port  (badge DEV)") -ForegroundColor DarkGray
-    Write-Host ("  public : http://ezscore.logandplay.com:$Port  (via Cloudflare)") -ForegroundColor DarkGray
     Write-Host ("Analysis Worker (headless)    : " + $(if ($wp) { "ACTIF (PID $($wp.ProcessId -join ', '))" } else { "ARRETE" })) -ForegroundColor $(if ($wp) { "Green" } else { "Yellow" })
-    Write-Host ("Maintenance (503)             : dev=" + $(if ($mDev) { "OUI" } else { "non" }) + "  prod=" + $(if ($mProd) { "OUI" } else { "non" })) -ForegroundColor $(if ($mDev -or $mProd) { "Yellow" } else { "Green" })
+    Write-Host ("Maintenance (503)             : dev=" + $(if ($mDev) { "OUI" } else { "non" })) -ForegroundColor $(if ($mDev) { "Yellow" } else { "Green" })
 }
 
 function Set-Maintenance {
     param([string]$Target, [string]$Sw)
-    # ezscore dev on|off  /  ezscore prod on|off
+    # ezscore dev on|off
     #   on  = site en ligne (flag retiré)   off = maintenance 503 (flag posé)
     $sw = $Sw.ToLower()
     if ($sw -notin @("on", "off")) {
         Write-Host "Usage : ezscore $Target on|off" -ForegroundColor Red
         exit 1
     }
-    $flag = if ($Target -eq "dev") { "$Root\var\maintenance.local.on" } else { "$Root\var\maintenance.prod.on" }
+    $flag = "$Root\var\maintenance.local.on"
     if ($sw -eq "off") {
         New-Item -ItemType File -Force -Path $flag | Out-Null
-        Write-Host "[EZScore] $($Target.ToUpper()) OFF : maintenance 503 -> $(if ($Target -eq 'dev') { '127.0.0.1 (public inchange)' } else { 'site public (local inchange)' })" -ForegroundColor Yellow
+        Write-Host "[EZScore] $($Target.ToUpper()) OFF : maintenance 503 -> 127.0.0.1" -ForegroundColor Yellow
     } else {
         Remove-Item $flag -Force -ErrorAction SilentlyContinue
         Write-Host "[EZScore] $($Target.ToUpper()) ON : site en ligne" -ForegroundColor Green
@@ -183,7 +180,6 @@ switch ($Action.ToLower()) {
         Show-Status
     }
     "dev"  { Set-Maintenance "dev"  $Mode; Show-Status }
-    "prod" { Set-Maintenance "prod" $Mode; Show-Status }
     default {
         Write-Host "Commande inconnue : $Action (utilisez 'ezscore -h' pour l'aide)" -ForegroundColor Red
         exit 1
