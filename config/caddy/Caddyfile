@@ -3,7 +3,7 @@
 	admin 127.0.0.1:2019
 }
 
-http://127.0.0.1:8501, http://ezscore.logandplay.com:8501 {
+http://127.0.0.1:8501, http://ezscore-legacy.logandplay.com:8501 {
 	@media path /media/*
 	handle @media {
 		forward_auth 127.0.0.1:8510 {
